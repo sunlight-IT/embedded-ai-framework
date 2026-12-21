@@ -1,0 +1,26 @@
+[
+  {
+    "id": "confirm-sensor-interrupt",
+    "issue_id": "unresolved-sensor-interrupt",
+    "question": "Which MCU pin is connected to the sensor interrupt output?",
+    "affected_fields": [
+      "nets.sensor-int",
+      "interfaces.sensor-1-spi.signals.int"
+    ],
+    "candidates": [
+      {
+        "value": "PG3",
+        "evidence": [
+          {
+            "source_id": "board-schematic",
+            "locator": {"page": 4},
+            "excerpt": "PG3 label near INT net"
+          }
+        ]
+      }
+    ],
+    "recommendation": null,
+    "impact": "The driver cannot configure or validate the interrupt path until this pin is confirmed.",
+    "status": "open"
+  }
+]

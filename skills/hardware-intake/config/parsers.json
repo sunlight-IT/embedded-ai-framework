@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "_readme": [
+    "解析器路由配置。SKILL.md 不再写死某个 CLI。",
+    "active 指向 providers 里的一个 key；换工程时改这里，或在 intake 总目录放 .hardware-intake.json 覆盖（同名 provider 会合并，active 以覆盖文件为准）。",
+    "每个 provider 声明 locate（按顺序找可执行文件，支持 <skill_dir>/<HOME>/~ 与 * 通配）与 commands（按能力给命令行模板）。",
+    "模板占位符：{cli} {in} {out} {out_dir} {dpi} {pages}。{in}/{out} 由调用方加引号，模板里不要重复加。",
+    "缺失某项能力是允许的：调用方按 capabilities 判断该能力能不能用，不能用就走 needs_review，而不是硬跑一个错的命令。",
+    "自造解析器仍然禁止：换工具 = 在这里加一个 provider 或换 active，不是往 skill 里写解析代码。"
+  ],
+  "active": "workbuddy-pdf",
+  "capabilities_required": ["text", "vector_geometry"],
+  "providers": {
+    "workbuddy-pdf": {
+      "kind": "cli",
+      "description": "WorkBuddy 内置 PDF CLI，官方外部包。CAD 原理图与器件手册均实测可用。",
+      "locate": [
+        "$WORKBUDDY_PDF",
+        "<skill_dir>/scripts/run.sh",
+        "<HOME>/.workbuddy/external-packages/pdf-cli/workbuddy-pdf.exe",
+        "<HOME>/.workbuddy/external-packages/pdf-cli/workbuddy-pdf",
+        "<HOME>/.workbuddy/plugins/cache/workbuddy-builtin/skill-workbuddy-pdf/*/bin/*/workbuddy-pdf.exe",
+        "workbuddy-pdf"
+      ],
+      "probe": ["{cli}", "--version"],
+      "capabilities": ["text", "text_tables", "structure", "vector_geometry", "render_pages", "tables_json"],
+      "commands": {
+        "text": "{cli} \"{in}\" \"{out}\" -f md -q",
+        "text_tables": "{cli} \"{in}\" \"{out}\" -f md-plain -q",
+        "structure": "{cli} \"{in}\" \"{out}\" -f structure -q",
+        "vector_geometry": "{cli} \"{in}\" \"{out}\" -f dxf -q",
+        "render_pages": "{cli} \"{in}\" \"{out_dir}\" -f png --dpi {dpi} -q",
+        "tables_json": "{cli} \"{in}\" \"{out_dir}\" -f table --table-format json -q"
+      },
+      "quirks": [
+        "非 ASCII 路径下 -f png 报 cannot read the input PDF，而 -f md 正常：先复制到 ASCII 临时路径",
+        "-f structure 对 CAD 原理图无效（整图被识成一个表格，cell 的 paragraphs 全空），只能走 vector_geometry",
+        "退出码 69 = 组件仍在后台下载，隔几秒重试；127 = 本机没有该能力",
+        "-f png 渲染整份，没有页范围参数"
+      ]
+    },
+
+    "pymupdf": {
+      "kind": "python-cli",
+      "description": "自带 PyMuPDF 的工程（fitz 可直接读文字、drawings 与坐标），无需外部二进制。",
+      "locate": ["python"],
+      "probe": ["python", "-c", "import fitz, sys; sys.stdout.write('fitz ok')"],
+      "capabilities": ["text", "vector_geometry", "render_pages"],
+      "commands": {
+        "text": "python \"{script}\" extract-text \"{in}\" \"{out}\"",
+        "vector_geometry": "python \"{script}\" extract-drawings \"{in}\" \"{out}\"",
+        "render_pages": "python \"{script}\" render \"{in}\" \"{out_dir}\" --dpi {dpi}"
+      },
+      "quirks": [
+        "需要在工程内自备 {script}（例如 scripts/pdf_extract.py），并把 provider.commands 里的 {script} 换成实际路径",
+        "PyMuPDF 给出的是字符级坐标，判定引脚与网络标签的对应关系与 dxf 等价"
+      ]
+    },
+
+    "docling": {
+      "kind": "cli",
+      "description": "IBM Docling，擅长手册类 PDF 的版面与表格；对 CAD 原理图无矢量坐标。",
+      "locate": ["docling", "python -m docling"],
+      "probe": ["docling", "--version"],
+      "capabilities": ["text", "text_tables", "structure"],
+      "commands": {
+        "text": "docling --to md --output \"{out_dir}\" \"{in}\"",
+        "text_tables": "docling --to md --output \"{out_dir}\" \"{in}\"",
+        "structure": "docling --to json --output \"{out_dir}\" \"{in}\""
+      },
+      "quirks": [
+        "没有 vector_geometry：CAD 原理图的引脚↔网络判定不能靠它，必须换 provider 或降级为 needs_review"
+      ]
+    },
+
+    "mineru": {
+      "kind": "cli",
+      "description": "MinerU / magic-pdf，扫描件与复杂版面强，适合没有文字层的手册。",
+      "locate": ["mineru", "magic-pdf"],
+      "probe": ["mineru", "--version"],
+      "capabilities": ["text", "text_tables", "ocr"],
+      "commands": {
+        "text": "mineru -p \"{in}\" -o \"{out_dir}\"",
+        "text_tables": "mineru -p \"{in}\" -o \"{out_dir}\"",
+        "ocr": "mineru -p \"{in}\" -o \"{out_dir}\""
+      },
+      "quirks": [
+        "首次运行会下载模型，耗时按 GB 计",
+        "没有 vector_geometry"
+      ]
+    },
+
+    "external-skill": {
+      "kind": "agent-skill",
+      "description": "把解析交给宿主已安装的另一个 skill（例如 pcb-schematic-analysis、universal-doc-reader），由 agent 调用而不是命令行。",
+      "locate": [],
+      "probe": null,
+      "capabilities": ["text", "text_tables", "structure", "ocr"],
+      "commands": {},
+      "skill_name": "<填入宿主里的 skill 名>",
+      "quirks": [
+        "此 provider 没有命令行：解析结果由 agent 直接读，路径与证据页码必须由该 skill 给出，否则证据链断掉",
+        "若该 skill 依赖 Poppler/Pillow 而本机没有，先跑它的自检，缺依赖就不要用"
+      ]
+    }
+  }
+}

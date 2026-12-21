@@ -1,0 +1,103 @@
+{
+  "_comment": "Single source of truth for adapting the bundled tool/ to one firmware project. Copy to <project>/.embedded-tool/project.json, edit the values below, then run: python <skill>/scripts/init_project.py --root <project>. All paths are resolved to absolute paths during rendering, so the bundled tool/ can live in a skill directory and still target this project.",
+  "schemaVersion": 1,
+  "projectName": "STM32H743",
+  "projectRoot": ".",
+  "renderDir": ".embedded-tool",
+  "python": null,
+
+  "modes": {
+    "default": "Debug",
+    "allowed": ["Debug", "Release"],
+    "presets": {"Debug": "Debug", "Release": "Release"}
+  },
+
+  "paths": {
+    "cmakeLists": "CMakeLists.txt",
+    "buildDir": "build",
+    "mainFile": "Core/Src/main.c",
+    "linkerScript": "STM32H743xx_FLASH.ld"
+  },
+
+  "artifacts": {
+    "Debug": {
+      "elf": "build/Debug/STM32H743.elf",
+      "hex": "build/Debug/STM32H743.hex",
+      "map": "build/Debug/STM32H743.map"
+    },
+    "Release": {
+      "elf": "build/Release/STM32H743.elf",
+      "hex": "build/Release/STM32H743.hex",
+      "map": "build/Release/STM32H743.map"
+    }
+  },
+
+  "probe": {
+    "backend": "openocd",
+    "defaultAdapter": "stlink",
+    "target": "stm32h7x",
+    "openocdExecutable": "openocd",
+    "openocdSearchPaths": [],
+    "targetConfig": "target/stm32h7x.cfg",
+    "interfaceConfigs": {
+      "stlink": "interface/stlink.cfg",
+      "cmsis-dap": "interface/cmsis-dap.cfg"
+    },
+    "pyocdTarget": "stm32h743xx",
+    "probeTypes": {"stlink": "stlink", "cmsis-dap": "cmsisdap"},
+    "gdbExecutable": "arm-none-eabi-gdb",
+    "gdbPort": 3333,
+    "tclPort": 6666,
+    "telnetPort": 4444,
+    "speedHz": 1000000,
+    "adapters": {
+      "stlink": {
+        "interface": "stlink",
+        "speedKhz": 1000,
+        "extraArgs": ["-c", "init", "-c", "reset init", "-c", "halt"]
+      },
+      "cmsis-dap": {
+        "interface": "cmsis-dap",
+        "speedKhz": 1000,
+        "extraArgs": ["-c", "init", "-c", "reset init", "-c", "halt"]
+      }
+    }
+  },
+
+  "rtt": {
+    "addressMode": "elf-symbol",
+    "symbol": "_SEGGER_RTT",
+    "symbolTool": "arm-none-eabi-nm",
+    "searchId": "SEGGER RTT",
+    "searchBase": "0x30000000",
+    "searchSize": "0x48000",
+    "pollingIntervalMs": 10,
+    "startupDelayMs": 500,
+    "channel": 0,
+    "host": "127.0.0.1",
+    "tcpPort": 9091,
+    "resumeAfterStart": true,
+    "connectTimeoutMs": 10000,
+    "logFile": "rtt_log.txt",
+    "channels": [
+      {"id": 0, "name": "log", "enabled": true, "tcp_port": 9091, "log_file": "rtt_log.txt"},
+      {"id": 2, "name": "cmbacktrace", "enabled": true, "tcp_port": 9093, "log_file": "rtt_cmbacktrace.txt"}
+    ],
+    "capture": {
+      "enabled": true,
+      "keywords": ["error", "EROR", "FAIL", "WARN", "abort"],
+      "captureFile": "rtt_match.txt"
+    }
+  },
+
+  "memory": {
+    "regions": [],
+    "defaultProfiles": {"$include": "@asset/memory/memory.json#defaults.profiles"},
+    "profiles": {"$include": "@asset/memory/memory.json#profiles"}
+  },
+
+  "clangd": {
+    "clangdFile": ".clangd",
+    "config": {"$include": "@asset/clangd/clangd.json#clangd"}
+  }
+}

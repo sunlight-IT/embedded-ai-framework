@@ -1,0 +1,15 @@
+{
+    "project_name": "STM32H743",
+    "paths": {
+        "project_root": "../..",
+        "build_dir": "../../build",
+        "cmake_lists": "../../CMakeLists.txt",
+        "main_file": "../../Core/Src/main.c"
+    },
+    "cmake": {
+        "presets": {
+            "Debug": "Debug",
+            "Release": "Release"
+        }
+    }
+}

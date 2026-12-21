@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "projectRoot": "../..",
+  "memoryRegions": [],
+  "firmware": {
+    "mode": "Debug",
+    "modes": {
+      "Debug": {
+        "elf": "build/Debug/STM32H743.elf",
+        "map": "build/Debug/STM32H743.map"
+      },
+      "Release": {
+        "elf": "build/Release/STM32H743.elf",
+        "map": "build/Release/STM32H743.map"
+      }
+    },
+    "linkerScript": "STM32H743xx_FLASH.ld",
+    "allowPartialImage": false
+  },
+  "connection": {
+    "backend": "openocd",
+    "adapter": "stlink"
+  },
+  "probes": {
+    "stlink": {
+      "uid": null,
+      "speedHz": 1000000,
+      "transport": "swd"
+    },
+    "cmsis-dap": {
+      "uid": null,
+      "speedHz": 1000000,
+      "transport": "swd"
+    }
+  },
+  "backends": {
+    "openocd": {
+      "executable": "openocd",
+      "searchPaths": [],
+      "targetConfig": "target/stm32h7x.cfg",
+      "interfaceConfigs": {
+        "stlink": "interface/stlink.cfg",
+        "cmsis-dap": "interface/cmsis-dap.cfg"
+      },
+      "tclPort": 6666,
+      "telnetPort": 4444,
+      "assumeRunningAfterInit": true
+    },
+    "pyocd": {
+      "pythonExecutable": null,
+      "target": "stm32h743xx",
+      "probeTypes": {
+        "stlink": "stlink",
+        "cmsis-dap": "cmsisdap"
+      },
+      "connectMode": "attach",
+      "resumeOnDisconnect": false,
+      "vectorCatch": "preserve",
+      "memoryCache": false,
+      "registerCache": false
+    }
+  },
+  "gdb": {
+    "executable": "arm-none-eabi-gdb",
+    "port": 3333
+  },
+  "session": {
+    "haltPolicy": "snapshot",
+    "readMode": "halt",
+    "startupTimeoutMs": 10000,
+    "commandTimeoutMs": 10000,
+    "cleanupTimeoutMs": 3000,
+    "maxReadBytes": 4096,
+    "maxBatchRequests": 256
+  },
+  "output": {
+    "format": "json"
+  },
+  "defaults": {
+    "profiles": {
+      "image": "image_summary",
+      "regions": "region_summary",
+      "symbols": "uart_symbols",
+      "resolve": "uart_diag_location",
+      "read": "scht16t_counter",
+      "cpu-regs": "core_registers",
+      "target-info": "target_status",
+      "batch": "daily_diagnostics",
+      "watch": "runtime_watch"
+    }
+  },
+  "profiles": {
+    "image_summary": {
+      "action": "image"
+    },
+    "region_summary": {
+      "action": "regions"
+    },
+    "uart_symbols": {
+      "action": "symbols",
+      "pattern": "uartDmaBuf|comRxDiag"
+    },
+    "uart_diag_location": {
+      "action": "resolve",
+      "name": "comRxDiag[0]"
+    },
+    "scht16t_counter": {
+      "action": "read",
+      "kind": "variable",
+      "name": "scht16t.counter"
+    },
+    "uart_dma_window": {
+      "action": "read",
+      "kind": "memory",
+      "address": "0x300224c0",
+      "width": 32,
+      "count": 8
+    },
+    "cpuid": {
+      "action": "read",
+      "kind": "memory",
+      "address": "0xE000ED00",
+      "width": 32,
+      "count": 1,
+      "allowMmio": true
+    },
+    "core_registers": {
+      "action": "cpu-regs"
+    },
+    "target_status": {
+      "action": "target-info"
+    },
+    "daily_diagnostics": {
+      "action": "batch",
+      "requests": [
+        "scht16t_counter",
+        "uart_dma_window",
+        "core_registers"
+      ]
+    },
+    "runtime_watch": {
+      "action": "watch",
+      "intervalMs": 500,
+      "maxSamples": 20,
+      "haltMode": "perSample",
+      "format": "table",
+      "samples": [
+        {
+          "kind": "variable",
+          "label": "counter",
+          "name": "scht16t.counter"
+        },
+        {
+          "kind": "memory",
+          "label": "dmaBuf",
+          "address": "0x300224C0",
+          "width": 32,
+          "count": 4
+        }
+      ]
+    },
+    "counter_watch": {
+      "action": "watch",
+      "intervalMs": 1000,
+      "maxSamples": 0,
+      "haltMode": "perSample",
+      "format": "table",
+      "samples": [
+        {
+          "kind": "variable",
+          "label": "counter",
+          "name": "scht16t.counter"
+        }
+      ]
+    },
+    "dtcm_word": {
+      "action": "read",
+      "kind": "memory",
+      "address": "0x20000000",
+      "width": 32,
+      "count": 1,
+      "readMode": "running"
+    },
+    "runtime_stream_watch": {
+      "action": "watch",
+      "intervalMs": 100,
+      "maxSamples": 0,
+      "haltMode": "running",
+      "format": "jsonl",
+      "samples": [
+        {
+          "kind": "memory",
+          "label": "dtcm0",
+          "address": "0x20000000",
+          "width": 32,
+          "count": 4
+        }
+      ]
+    }
+  }
+}

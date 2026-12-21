@@ -1,0 +1,39 @@
+{
+    "project_name": "STM32H743",
+    "paths": {
+        "project_root": "../.."
+    },
+    "adapters": {
+        "stlink": {
+            "interface": "stlink",
+            "target": "stm32h7x",
+            "speed_khz": 1000,
+            "extra_args": [
+                "-c", "init",
+                "-c", "reset init",
+                "-c", "halt"
+            ]
+        },
+        "cmsis-dap": {
+            "interface": "cmsis-dap",
+            "target": "stm32h7x",
+            "speed_khz": 1000,
+            "extra_args": [
+                "-c", "init",
+                "-c", "reset init",
+                "-c", "halt"
+            ]
+        }
+    },
+    "default_adapter": "stlink",
+    "modes": {
+        "Debug": {
+            "firmware": "build/Debug/STM32H743.hex",
+            "elf": "build/Debug/STM32H743.elf"
+        },
+        "Release": {
+            "firmware": "build/Release/STM32H743.hex",
+            "elf": "build/Release/STM32H743.elf"
+        }
+    }
+}

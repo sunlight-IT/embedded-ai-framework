@@ -1,0 +1,239 @@
+{
+  "schemaVersion": 1,
+  "projectRoot": "../..",
+  "memoryRegions": [],
+  "firmware": {
+    "mode": "Debug",
+    "modes": {
+      "Debug": {
+        "elf": "build/Debug/STM32H743.elf"
+      },
+      "Release": {
+        "elf": "build/Release/STM32H743.elf",
+        "map": "build/Release/STM32H743.map"
+      }
+    },
+    "linkerScript": "tool/memory/f103_layout.ld",
+    "allowPartialImage": true
+  },
+  "connection": {
+    "backend": "openocd",
+    "adapter": "stlink"
+  },
+  "probes": {
+    "stlink": {
+      "uid": null,
+      "speedHz": 1000000,
+      "transport": "swd"
+    },
+    "cmsis-dap": {
+      "uid": null,
+      "speedHz": 1000000,
+      "transport": "swd"
+    }
+  },
+  "backends": {
+    "openocd": {
+      "executable": "openocd",
+      "searchPaths": [],
+      "targetConfig": "target/stm32f1x.cfg",
+      "interfaceConfigs": {
+        "stlink": "interface/stlink.cfg",
+        "cmsis-dap": "interface/cmsis-dap.cfg"
+      },
+      "tclPort": 6666,
+      "telnetPort": 4444,
+      "assumeRunningAfterInit": true
+    },
+    "pyocd": {
+      "pythonExecutable": null,
+      "target": "stm32f103cb",
+      "probeTypes": {
+        "stlink": "stlink",
+        "cmsis-dap": "cmsisdap"
+      },
+      "connectMode": "attach",
+      "resumeOnDisconnect": false,
+      "vectorCatch": "preserve",
+      "memoryCache": false,
+      "registerCache": false
+    }
+  },
+  "gdb": {
+    "executable": "arm-none-eabi-gdb",
+    "port": 3333
+  },
+  "session": {
+    "haltPolicy": "snapshot",
+    "startupTimeoutMs": 10000,
+    "commandTimeoutMs": 10000,
+    "cleanupTimeoutMs": 3000,
+    "maxReadBytes": 4096,
+    "maxBatchRequests": 256
+  },
+  "output": {
+    "format": "json"
+  },
+  "defaults": {
+    "profiles": {
+      "image": "image_summary",
+      "regions": "region_summary",
+      "symbols": "uart_symbols",
+      "resolve": "uart_diag_location",
+      "read": "f103_sram",
+      "cpu-regs": "core_registers",
+      "target-info": "target_status",
+      "batch": "daily_diagnostics",
+      "watch": "f103_watch"
+    }
+  },
+  "profiles": {
+    "image_summary": {
+      "action": "image"
+    },
+    "region_summary": {
+      "action": "regions"
+    },
+    "uart_symbols": {
+      "action": "symbols",
+      "pattern": "uartDmaBuf|comRxDiag"
+    },
+    "uart_diag_location": {
+      "action": "resolve",
+      "name": "comRxDiag[0]"
+    },
+    "scht16t_counter": {
+      "action": "read",
+      "kind": "variable",
+      "name": "scht16t.counter"
+    },
+    "uart_dma_window": {
+      "action": "read",
+      "kind": "memory",
+      "address": "0x300224c0",
+      "width": 32,
+      "count": 8
+    },
+    "cpuid": {
+      "action": "read",
+      "kind": "memory",
+      "address": "0xE000ED00",
+      "width": 32,
+      "count": 1,
+      "allowMmio": true
+    },
+    "core_registers": {
+      "action": "cpu-regs"
+    },
+    "target_status": {
+      "action": "target-info"
+    },
+    "daily_diagnostics": {
+      "action": "batch",
+      "requests": [
+        "scht16t_counter",
+        "uart_dma_window",
+        "core_registers"
+      ]
+    },
+    "f103_sram": {
+      "action": "read",
+      "kind": "memory",
+      "address": "0x20000010",
+      "width": 32,
+      "count": 1
+    },
+    "f103_watch": {
+      "action": "watch",
+      "intervalMs": 500,
+      "maxSamples": 10,
+      "haltMode": "perSample",
+      "format": "table",
+      "samples": [
+        {
+          "kind": "memory",
+          "label": "sram00",
+          "address": "0x20000000",
+          "width": 32,
+          "count": 1
+        },
+        {
+          "kind": "memory",
+          "label": "sram10",
+          "address": "0x20000010",
+          "width": 32,
+          "count": 1
+        },
+        {
+          "kind": "memory",
+          "label": "sram4FF0",
+          "address": "0x20004FF0",
+          "width": 32,
+          "count": 1
+        }
+      ]
+    },
+    "f103_watch_jsonl": {
+      "action": "watch",
+      "intervalMs": 200,
+      "maxSamples": 3,
+      "haltMode": "perSample",
+      "format": "jsonl",
+      "samples": [
+        {
+          "kind": "memory",
+          "label": "sram00",
+          "address": "0x20000000",
+          "width": 32,
+          "count": 1
+        },
+        {
+          "kind": "memory",
+          "label": "sram10",
+          "address": "0x20000010",
+          "width": 32,
+          "count": 1
+        },
+        {
+          "kind": "memory",
+          "label": "sram4FF0",
+          "address": "0x20004FF0",
+          "width": 32,
+          "count": 1
+        }
+      ]
+    },
+    "f103_watch_csv": {
+      "action": "watch",
+      "intervalMs": 200,
+      "maxSamples": 3,
+      "haltMode": "perSample",
+      "format": "csv",
+      "samples": [
+        {
+          "kind": "memory",
+          "label": "sram00",
+          "address": "0x20000000",
+          "width": 32,
+          "count": 1
+        },
+        {
+          "kind": "memory",
+          "label": "sram10",
+          "address": "0x20000010",
+          "width": 32,
+          "count": 1
+        },
+        {
+          "kind": "memory",
+          "label": "sram4FF0",
+          "address": "0x20004FF0",
+          "width": 32,
+          "count": 1
+        }
+      ],
+      "csvPath": "f103_watch.csv",
+      "changeOnly": false
+    }
+  }
+}

@@ -1,0 +1,57 @@
+{
+    "project_name": "STM32H743",
+    "paths": {
+        "tool_root": "."
+    },
+    "python": null,
+    "defaults": {
+        "mode": "Debug",
+        "adapter": "stlink"
+    },
+    "configs": {
+        "build": "build/build.json",
+        "flash": "flash/flash.json",
+        "rtt": "rtt/rtt.json"
+    },
+    "stages": [
+        {
+            "name": "build",
+            "script": "build/build.py",
+            "args": [
+                "all",
+                ["--mode", "{mode}"],
+                ["--config", "{config.build}"]
+            ]
+        },
+        {
+            "name": "dma-layout",
+            "script": "build/check_dma_layout.py",
+            "optional": true,
+            "args": [
+                ["--mode", "{mode}"]
+            ]
+        },
+        {
+            "name": "flash",
+            "script": "flash/flash.py",
+            "args": [
+                ["--mode", "{mode}"],
+                ["--adapter", "{adapter}"],
+                ["--config", "{config.flash}"]
+            ]
+        },
+        {
+            "name": "rtt",
+            "script": "rtt/rtt.py",
+            "args": [
+                "start",
+                ["--mode", "{mode}"],
+                ["--adapter", "{adapter}"],
+                ["--port", "{port}"],
+                ["--channel", "{channel}"],
+                ["--config", "{config.rtt}"],
+                ["--log", "{log}"]
+            ]
+        }
+    ]
+}

@@ -1,0 +1,10 @@
+# 固件内存读取工具（tool/memory.py）必需依赖。
+# 安装：python -m pip install -r tool/requirements-memory.txt
+pyelftools==0.32
+pygdbmi==0.11.0.0
+
+# 可选依赖：仅当 connection.backend = "pyocd" 时需要。
+# 必须安装到 backends.pyocd.pythonExecutable 选中的解释器中
+# （pythonExecutable 为 null 时即当前 sys.executable）。
+# 安装：python -m pip install pyocd==0.44.1
+# pyocd==0.44.1

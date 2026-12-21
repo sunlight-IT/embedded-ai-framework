@@ -1,0 +1,66 @@
+{
+    "project_name": "STM32H743",
+    "paths": {
+        "project_root": "../.."
+    },
+    "adapters": {
+        "stlink": {
+            "interface": "stlink",
+            "target": "stm32h7x",
+            "speed_khz": 1000,
+            "extra_args": []
+        },
+        "cmsis-dap": {
+            "interface": "cmsis-dap",
+            "target": "stm32h7x",
+            "speed_khz": 1000,
+            "extra_args": []
+        }
+    },
+    "default_adapter": "stlink",
+    "modes": {
+        "Debug": {
+            "elf": "build/Debug/STM32H743.elf"
+        },
+        "Release": {
+            "elf": "build/Release/STM32H743.elf"
+        }
+    },
+    "rtt": {
+        "address_mode": "elf-symbol",
+        "symbol": "_SEGGER_RTT",
+        "symbol_tool": "arm-none-eabi-nm",
+        "search_id": "SEGGER RTT",
+        "search_base": "0x30000000",
+        "search_size": "0x48000",
+        "polling_interval_ms": 10,
+        "startup_delay_ms": 500,
+        "channel": 0,
+        "host": "127.0.0.1",
+        "tcp_port": 9091,
+        "resume_after_start": true,
+        "connect_timeout_ms": 10000,
+        "log_file": "rtt_log.txt",
+        "channels": [
+            {
+                "id": 0,
+                "name": "log",
+                "enabled": true,
+                "tcp_port": 9091,
+                "log_file": "rtt_log.txt"
+            },
+            {
+                "id": 2,
+                "name": "cmbacktrace",
+                "enabled": true,
+                "tcp_port": 9093,
+                "log_file": "rtt_cmbacktrace.txt"
+            }
+        ],
+        "capture": {
+            "enabled": true,
+            "keywords": ["error", "EROR", "FAIL", "WARN", "abort"],
+            "capture_file": "rtt_match.txt"
+        }
+    }
+}

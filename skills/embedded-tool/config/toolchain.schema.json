@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "embedded-tool toolchain profile",
+  "description": "Two-layer configuration. config/defaults.json is the capability layer shipped with the skill and describes the bundled assets/tool/. <project>/.embedded-tool/toolchain.json is the generated project layer with absolute paths. Both are merged by toolchain_route.py. Neither layer hardcodes a project, chip, port or tool name in SKILL.md or scripts.",
+  "type": "object",
+  "required": ["schemaVersion", "capabilities"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "_comment": {"type": "string"},
+    "projectRoot": {
+      "type": "string",
+      "description": "Absolute path of the target firmware project in the generated project layer; '.' or a relative subpath in the capability layer."
+    },
+    "toolRoot": {
+      "type": ["string", "null"],
+      "description": "Absolute path of the bundled assets/tool/. Capability cwd values beginning with @toolRoot are anchored here. null means resolve against the skill directory."
+    },
+    "renderDir": {
+      "type": "string",
+      "description": "Absolute path of the directory holding the rendered tool configs (project layer only)."
+    },
+    "python": {
+      "type": ["string", "null"],
+      "description": "Python interpreter used to launch .py scripts. null means the interpreter running the skill scripts."
+    },
+    "modes": {
+      "type": "object",
+      "properties": {
+        "default": {"type": "string"},
+        "allowed": {"type": "array", "items": {"type": "string"}},
+        "caseSensitive": {"type": "boolean", "description": "When true, a case-insensitive match against allowed is silently normalised before invoking tools."}
+      }
+    },
+    "probe": {
+      "type": "object",
+      "description": "Debug backend and probe adapter. Values are exposed as {backend} and {adapter} tokens.",
+      "properties": {
+        "backend": {"type": ["string", "null"]},
+        "adapter": {"type": ["string", "null"]}
+      }
+    },
+    "configs": {
+      "type": "object",
+      "description": "Absolute paths of rendered tool configs. Referenced as {config.<name>}.",
+      "additionalProperties": {"type": "string"}
+    },
+    "artifacts": {
+      "type": "object",
+      "description": "Absolute paths of build outputs. Used for existence and timestamp staleness checks, never hardcoded as addresses.",
+      "properties": {
+        "elf": {"type": ["string", "null"]},
+        "map": {"type": ["string", "null"]},
+        "hex": {"type": ["string", "null"]}
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "properties": {
+        "required": {"type": "array", "items": {"$ref": "#/definitions/dependency"}},
+        "optional": {"type": "array", "items": {"$ref": "#/definitions/dependency"}}
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Each key is a capability name. Only enabled capabilities are callable.",
+      "additionalProperties": {"$ref": "#/definitions/capability"}
+    }
+  },
+  "definitions": {
+    "dependency": {
+      "type": "object",
+      "required": ["name", "kind"],
+      "properties": {
+        "name": {"type": "string"},
+        "kind": {"enum": ["executable", "python-module", "path", "command"]},
+        "probe": {"type": "string", "description": "Shell command for kind=command; success is exit code 0."},
+        "hint": {"type": "string", "description": "Remediation printed when the probe fails."},
+        "appliesTo": {"type": "array", "items": {"type": "string"}, "description": "Capability names this dependency serves. Empty means global. A missing required dependency is only an error when at least one listed capability is enabled."}
+      }
+    },
+    "capability": {
+      "type": "object",
+      "required": ["enabled", "script"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "script": {
+          "type": ["string", "null"],
+          "description": "Tool entry point, relative to cwd (which is usually @toolRoot). A .py suffix is launched through the configured python interpreter."
+        },
+        "cwd": {"type": "string", "description": "Working directory. @toolRoot anchors to the bundled assets/tool/; otherwise relative to projectRoot."},
+        "args": {
+          "type": "array",
+          "description": "Each item is a string, or a [flag, value] pair. {token} placeholders resolve against the value table; an unresolved token drops that item.",
+          "items": {
+            "oneOf": [
+              {"type": "string"},
+              {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string"}}
+            ]
+          }
+        },
+        "defaults": {"type": "object", "description": "Capability-local token defaults, e.g. a memory subcommand."},
+        "longRunning": {"type": "boolean", "description": "True for capture/stream stages. run_tool.py refuses to start these without --yes-long-running or --timeout."},
+        "optional": {"type": "boolean"},
+        "successExitCodes": {"type": "array", "items": {"type": "integer"}},
+        "successMarkers": {"type": "array", "items": {"type": "string"}, "description": "All must appear in combined stdout+stderr."},
+        "failureMarkers": {"type": "array", "items": {"type": "string"}, "description": "Any occurrence fails the judgement even when the exit code is 0."},
+        "exitCodeMeanings": {"type": "object", "description": "Human-readable mapping printed in the result JSON."},
+        "knownIssues": {"type": "array", "items": {"type": "string"}, "description": "Capability-specific caveats printed by --check."}
+      }
+    }
+  }
+}

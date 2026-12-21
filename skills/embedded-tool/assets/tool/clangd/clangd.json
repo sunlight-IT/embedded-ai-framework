@@ -1,0 +1,45 @@
+{
+    "_comment": "Master copy of the standalone clangd tool config. init_project.py renders an absolute-path copy into <project>/.embedded-tool/clangd.json.",
+    "paths": {
+        "workspace_root": "../..",
+        "clangd_file": "../../.clangd",
+        "build_dir": "../../build",
+        "main_file": "../../Core/Src/main.c"
+    },
+    "clangd": {
+        "compile_flags": {
+            "remove": [
+                "-mcpu=*",
+                "-mfpu=*",
+                "-mfloat-abi=*",
+                "-fdata-sections",
+                "-ffunction-sections",
+                "-fstack-usage",
+                "--specs=*",
+                "-T*",
+                "-Wl,*"
+            ],
+            "add": [
+                "-DSTM32H743xx",
+                "-DUSE_HAL_DRIVER",
+                "-DUSE_PWR_LDO_SUPPLY",
+                "-DDEBUG",
+                "-target",
+                "arm-none-eabi",
+                "-mcpu=cortex-m7",
+                "-mfpu=fpv5-d16",
+                "-mfloat-abi=hard",
+                "-mthumb",
+                "-std=gnu11",
+                "-xc"
+            ]
+        },
+        "index": {
+            "background": "Build"
+        },
+        "diagnostics": {
+            "unused_includes": "Strict",
+            "missing_includes": "Strict"
+        }
+    }
+}

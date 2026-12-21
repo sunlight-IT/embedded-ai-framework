@@ -1,0 +1,8 @@
+{
+  "frameworkVersion": "1.1.0",
+  "configVersion": 1,
+  "formatVersion": "daily-review-v2",
+  "compatibleFrameworkVersions": ["1.0.0", "1.1.0"],
+  "source": "迁移来源工程 tool/project_memory/ 就地演进（当前工程即首个兼容项目）",
+  "releaseDate": "2026-12-17"
+}

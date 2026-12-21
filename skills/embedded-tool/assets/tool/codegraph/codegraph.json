@@ -1,0 +1,7 @@
+{
+    "_comment": "Master copy of the standalone codegraph tool config. init_project.py renders an absolute-path copy into <project>/.embedded-tool/codegraph.json.",
+    "project_name": "STM32H743",
+    "paths": {
+        "workspace_root": "../.."
+    }
+}

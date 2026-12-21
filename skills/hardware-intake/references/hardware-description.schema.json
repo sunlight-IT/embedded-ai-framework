@@ -1,0 +1,286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.local/agent-skills/hardware-description/v1.schema.json",
+  "title": "Hardware Description",
+  "description": "Evidence-backed normalized board hardware facts for downstream driver generation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "document_id",
+    "status",
+    "sources",
+    "target",
+    "components",
+    "nets",
+    "interfaces",
+    "power_domains",
+    "constraints",
+    "issues"
+  ],
+  "properties": {
+    "schema_version": {"const": "hardware-description/v1"},
+    "document_id": {"$ref": "#/$defs/id"},
+    "status": {"enum": ["completed", "needs_review", "conflict"]},
+    "sources": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/source"}
+    },
+    "target": {
+      "oneOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/target"}
+      ]
+    },
+    "components": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/component"}
+    },
+    "nets": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/net"}
+    },
+    "interfaces": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/interface"}
+    },
+    "power_domains": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/powerDomain"}
+    },
+    "constraints": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/constraint"}
+    },
+    "issues": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/issue"}
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
+      "minLength": 1
+    },
+    "factStatus": {
+      "enum": ["confirmed", "inferred", "needs_review", "conflict"]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_id", "locator"],
+      "properties": {
+        "source_id": {"$ref": "#/$defs/id"},
+        "locator": {"$ref": "#/$defs/locator"},
+        "excerpt": {"type": ["string", "null"]}
+      }
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "page": {"type": "integer", "minimum": 1},
+        "region": {
+          "type": "array",
+          "prefixItems": [
+            {"type": "number", "minimum": 0},
+            {"type": "number", "minimum": 0},
+            {"type": "number", "minimum": 0},
+            {"type": "number", "minimum": 0}
+          ],
+          "items": false,
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "line_start": {"type": "integer", "minimum": 1},
+        "line_end": {"type": "integer", "minimum": 1}
+      },
+      "anyOf": [
+        {"required": ["page"]},
+        {"required": ["region"]},
+        {"required": ["line_start"]},
+        {"required": ["line_end"]}
+      ]
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "status", "source_refs", "evidence"],
+      "properties": {
+        "value": {},
+        "status": {"$ref": "#/$defs/factStatus"},
+        "source_refs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/id"},
+          "minItems": 1
+        },
+        "evidence": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/evidence"},
+          "minItems": 1
+        },
+        "reason": {"type": ["string", "null"]}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "type"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "path": {"type": "string", "minLength": 1},
+        "type": {
+          "enum": ["pdf", "image", "text", "other"]
+        },
+        "sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[A-Fa-f0-9]{64}$"
+        },
+        "description": {"type": ["string", "null"]}
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part_number", "package", "status", "source_refs", "evidence"],
+      "properties": {
+        "part_number": {"$ref": "#/$defs/fact"},
+        "family": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "package": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "status": {"$ref": "#/$defs/factStatus"},
+        "source_refs": {"$ref": "#/$defs/sourceRefs"},
+        "evidence": {"$ref": "#/$defs/evidenceList"}
+      }
+    },
+    "sourceRefs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/id"},
+      "minItems": 1
+    },
+    "evidenceList": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/evidence"},
+      "minItems": 1
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "reference", "category", "part_number", "status", "source_refs", "evidence"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "reference": {"$ref": "#/$defs/fact"},
+        "category": {"$ref": "#/$defs/fact"},
+        "manufacturer": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "part_number": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "status": {"$ref": "#/$defs/factStatus"},
+        "source_refs": {"$ref": "#/$defs/sourceRefs"},
+        "evidence": {"$ref": "#/$defs/evidenceList"}
+      }
+    },
+    "netMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["component_id", "pin", "signal", "role", "status", "source_refs", "evidence"],
+      "properties": {
+        "component_id": {"$ref": "#/$defs/id"},
+        "pin": {"$ref": "#/$defs/fact"},
+        "signal": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "role": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "status": {"$ref": "#/$defs/factStatus"},
+        "source_refs": {"$ref": "#/$defs/sourceRefs"},
+        "evidence": {"$ref": "#/$defs/evidenceList"}
+      }
+    },
+    "net": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "members", "status", "source_refs", "evidence"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "name": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "members": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/netMember"},
+          "minItems": 1
+        },
+        "status": {"$ref": "#/$defs/factStatus"},
+        "source_refs": {"$ref": "#/$defs/sourceRefs"},
+        "evidence": {"$ref": "#/$defs/evidenceList"}
+      }
+    },
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "device_id", "controller", "signals", "configuration", "status", "source_refs", "evidence"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["spi", "i2c", "uart", "can", "gpio", "adc", "pwm", "other"]},
+        "device_id": {"$ref": "#/$defs/id"},
+        "controller": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "signals": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/id"}
+        },
+        "configuration": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "status": {"$ref": "#/$defs/factStatus"},
+        "source_refs": {"$ref": "#/$defs/sourceRefs"},
+        "evidence": {"$ref": "#/$defs/evidenceList"}
+      }
+    },
+    "powerDomain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "voltage_v", "status", "source_refs", "evidence"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "name": {"type": "string", "minLength": 1},
+        "voltage_v": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "status": {"$ref": "#/$defs/factStatus"},
+        "source_refs": {"$ref": "#/$defs/sourceRefs"},
+        "evidence": {"$ref": "#/$defs/evidenceList"}
+      }
+    },
+    "constraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "status", "source_refs", "evidence"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "description": {"$ref": "#/$defs/fact"},
+        "status": {"$ref": "#/$defs/factStatus"},
+        "source_refs": {"$ref": "#/$defs/sourceRefs"},
+        "evidence": {"$ref": "#/$defs/evidenceList"}
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "severity", "description", "affected_fields", "status"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "severity": {"enum": ["info", "warning", "blocking"]},
+        "description": {"type": "string", "minLength": 1},
+        "affected_fields": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "source_refs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/id"}
+        },
+        "evidence": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/evidence"}
+        },
+        "status": {"enum": ["open", "resolved"]}
+      }
+    }
+  }
+}

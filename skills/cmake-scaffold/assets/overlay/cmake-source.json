@@ -1,0 +1,13 @@
+{
+  "sourceRoot": "source",
+  "target": "usr",
+  "manifest": "obj/cmake/Usr/workbench_sources.cmake",
+  "exclude": [
+    "source/core",
+    "source/stm_hal_ll",
+    "source/main.c",
+    "source/test/host",
+    "source/test/onchip"
+  ],
+  "sources": []
+}

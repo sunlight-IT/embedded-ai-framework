@@ -1,0 +1,286 @@
+{
+  "schema_version": "hardware-description/v1",
+  "document_id": "example-board",
+  "status": "needs_review",
+  "sources": [
+    {
+      "id": "board-schematic",
+      "path": "schematic.pdf",
+      "type": "pdf",
+      "sha256": null,
+      "description": "Example board schematic"
+    }
+  ],
+  "target": {
+    "part_number": {
+      "value": "STM32H743IIT6",
+      "status": "confirmed",
+      "source_refs": ["board-schematic"],
+      "evidence": [
+        {
+          "source_id": "board-schematic",
+          "locator": {"page": 1, "region": [100, 80, 280, 130]},
+          "excerpt": "STM32H743IIT6"
+        }
+      ],
+      "reason": null
+    },
+    "family": {
+      "value": "STM32H7",
+      "status": "inferred",
+      "source_refs": ["board-schematic"],
+      "evidence": [
+        {
+          "source_id": "board-schematic",
+          "locator": {"page": 1},
+          "excerpt": "STM32H743IIT6"
+        }
+      ],
+      "reason": "Family derived from the explicitly labeled part number; verify against the vendor device documentation before relying on family-specific capabilities."
+    },
+    "package": null,
+    "status": "confirmed",
+    "source_refs": ["board-schematic"],
+    "evidence": [
+      {
+        "source_id": "board-schematic",
+        "locator": {"page": 1, "region": [100, 80, 280, 130]},
+        "excerpt": "STM32H743IIT6"
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "mcu",
+      "reference": {
+        "value": "U1",
+        "status": "confirmed",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "U1"}
+        ],
+        "reason": null
+      },
+      "category": {
+        "value": "mcu",
+        "status": "inferred",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {
+            "source_id": "board-schematic",
+            "locator": {"page": 1, "region": [100, 80, 280, 130]},
+            "excerpt": "STM32H743IIT6"
+          }
+        ],
+        "reason": "The labeled part number identifies a microcontroller."
+      },
+      "manufacturer": null,
+      "part_number": {
+        "value": "STM32H743IIT6",
+        "status": "confirmed",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {
+            "source_id": "board-schematic",
+            "locator": {"page": 1, "region": [100, 80, 280, 130]},
+            "excerpt": "STM32H743IIT6"
+          }
+        ],
+        "reason": null
+      },
+      "status": "confirmed",
+      "source_refs": ["board-schematic"],
+      "evidence": [
+        {
+          "source_id": "board-schematic",
+          "locator": {"page": 1, "region": [100, 80, 280, 130]},
+          "excerpt": "U1 STM32H743IIT6"
+        }
+      ]
+    },
+    {
+      "id": "sensor-1",
+      "reference": {
+        "value": "U3",
+        "status": "confirmed",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "U3"}
+        ],
+        "reason": null
+      },
+      "category": {
+        "value": "imu",
+        "status": "inferred",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {
+            "source_id": "board-schematic",
+            "locator": {"page": 2, "region": [420, 250, 620, 380]},
+            "excerpt": "Sensor U3 signals shown on SPI bus"
+          }
+        ],
+        "reason": "Example interpretation only; the exact device identity is not printed in this excerpt."
+      },
+      "manufacturer": null,
+      "part_number": null,
+      "status": "needs_review",
+      "source_refs": ["board-schematic"],
+      "evidence": [
+        {
+          "source_id": "board-schematic",
+          "locator": {"page": 2, "region": [420, 250, 620, 380]},
+          "excerpt": "U3 sensor connection"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "id": "net-spi4-sck",
+      "name": {
+        "value": "IMU_SCK",
+        "status": "confirmed",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_SCK"}
+        ],
+        "reason": null
+      },
+      "members": [
+        {
+          "component_id": "mcu",
+          "pin": {
+            "value": "PE2",
+            "status": "confirmed",
+            "source_refs": ["board-schematic"],
+            "evidence": [
+              {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE2 / SPI4_SCK"}
+            ],
+            "reason": null
+          },
+          "signal": {
+            "value": "SPI4_SCK",
+            "status": "confirmed",
+            "source_refs": ["board-schematic"],
+            "evidence": [
+              {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE2 / SPI4_SCK"}
+            ],
+            "reason": null
+          },
+          "role": {
+            "value": "controller",
+            "status": "inferred",
+            "source_refs": ["board-schematic"],
+            "evidence": [
+              {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "SPI4_SCK connected to sensor SCLK"}
+            ],
+            "reason": "Role is inferred from the MCU peripheral signal and device-side SCLK label."
+          },
+          "status": "confirmed",
+          "source_refs": ["board-schematic"],
+          "evidence": [
+            {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE2 / SPI4_SCK routed to U3 SCLK"}
+          ]
+        },
+        {
+          "component_id": "sensor-1",
+          "pin": {
+            "value": "SCLK",
+            "status": "confirmed",
+            "source_refs": ["board-schematic"],
+            "evidence": [
+              {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "U3 SCLK"}
+            ],
+            "reason": null
+          },
+          "signal": null,
+          "role": null,
+          "status": "confirmed",
+          "source_refs": ["board-schematic"],
+          "evidence": [
+            {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_SCK connects U1 PE2 and U3 SCLK"}
+          ]
+        }
+      ],
+      "status": "confirmed",
+      "source_refs": ["board-schematic"],
+      "evidence": [
+        {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_SCK label and continuous visible wire"}
+      ]
+    },
+    {
+      "id": "net-spi4-miso",
+      "name": {"value": "IMU_MISO", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_MISO"}], "reason": null},
+      "members": [{"component_id": "mcu", "pin": {"value": "PE5", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE5 / SPI4_MISO"}], "reason": null}, "signal": {"value": "SPI4_MISO", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE5 / SPI4_MISO"}], "reason": null}, "role": null, "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE5 / SPI4_MISO to U3 MISO"}]}, {"component_id": "sensor-1", "pin": {"value": "MISO", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "U3 MISO"}], "reason": null}, "signal": null, "role": null, "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_MISO connects U1 PE5 and U3 MISO"}]}],
+      "status": "confirmed",
+      "source_refs": ["board-schematic"],
+      "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_MISO label and continuous visible wire"}]
+    },
+    {
+      "id": "net-spi4-mosi",
+      "name": {"value": "IMU_MOSI", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_MOSI"}], "reason": null},
+      "members": [{"component_id": "mcu", "pin": {"value": "PE6", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE6 / SPI4_MOSI"}], "reason": null}, "signal": {"value": "SPI4_MOSI", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE6 / SPI4_MOSI"}], "reason": null}, "role": null, "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PE6 / SPI4_MOSI to U3 MOSI"}]}, {"component_id": "sensor-1", "pin": {"value": "MOSI", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "U3 MOSI"}], "reason": null}, "signal": null, "role": null, "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_MOSI connects U1 PE6 and U3 MOSI"}]}],
+      "status": "confirmed",
+      "source_refs": ["board-schematic"],
+      "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_MOSI label and continuous visible wire"}]
+    },
+    {
+      "id": "net-sensor-cs",
+      "name": {"value": "IMU_CS", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_CS"}], "reason": null},
+      "members": [{"component_id": "mcu", "pin": {"value": "PG10", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PG10"}], "reason": null}, "signal": {"value": "GPIO", "status": "inferred", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_CS"}], "reason": "Chip select is implemented as a GPIO in the example; confirm the pin configuration in the device reference and board firmware."}, "role": null, "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "PG10 routed to U3 CS"}]}, {"component_id": "sensor-1", "pin": {"value": "CS", "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "U3 CS"}], "reason": null}, "signal": null, "role": null, "status": "confirmed", "source_refs": ["board-schematic"], "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_CS connects U1 PG10 and U3 CS"}]}],
+      "status": "confirmed",
+      "source_refs": ["board-schematic"],
+      "evidence": [{"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "IMU_CS label and continuous visible wire"}]
+    }
+  ],
+  "interfaces": [
+    {
+      "id": "sensor-1-spi",
+      "kind": "spi",
+      "device_id": "sensor-1",
+      "controller": {
+        "value": "SPI4",
+        "status": "inferred",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "SPI4_SCK, SPI4_MISO, SPI4_MOSI signal labels"}
+        ],
+        "reason": "Controller inferred from signal names only; confirm the target MCU alternate-function mapping and active firmware setup."
+      },
+      "signals": {
+        "sck": "net-spi4-sck",
+        "miso": "net-spi4-miso",
+        "mosi": "net-spi4-mosi",
+        "cs": "net-sensor-cs"
+      },
+      "configuration": {
+        "mode": null,
+        "frequency_hz": null,
+        "bit_order": null,
+        "word_size_bits": null,
+        "cs_active_level": null
+      },
+      "status": "needs_review",
+      "source_refs": ["board-schematic"],
+      "evidence": [
+        {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "SPI4 sensor bus nets"}
+      ]
+    }
+  ],
+  "power_domains": [],
+  "constraints": [],
+  "issues": [
+    {
+      "id": "unresolved-sensor-interrupt",
+      "severity": "blocking",
+      "description": "The sensor interrupt pin connection is not identified in this example evidence.",
+      "affected_fields": ["interfaces.sensor-1-spi.signals.int", "nets"],
+      "source_refs": ["board-schematic"],
+      "evidence": [
+        {"source_id": "board-schematic", "locator": {"page": 2}, "excerpt": "No unambiguous interrupt net identified"}
+      ],
+      "status": "open"
+    }
+  ]
+}

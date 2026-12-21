@@ -1,0 +1,1424 @@
+#!/usr/bin/env python3
+"""Detect, plan and apply CMake build bootstrap/adaptation changes.
+
+This is the shared backend for ``cmake-builder``.  ``detect`` and ``plan`` are
+read-only; ``apply`` is the only writing command and only executes the exact
+plan it is given after re-checking all input hashes.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cmake_source  # noqa: E402
+
+
+TOOL_NAME = "cmake_bootstrap.py"
+GENERATOR_VERSION = "1"
+TEMPLATE_ROOT = Path(__file__).resolve().parent.parent / "templates" / "cortex-m7-minimal"
+SKIP_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".cache",
+    "cmakefiles",
+    "build",
+    "out",
+    ".pytest_cache",
+    "dist",
+}
+UNRELATED_PARTS = {"tool", "tools", "tests", "test", "examples", "example"}
+COMPILE_SUFFIXES = {".c", ".s"}
+LIBRARY_KINDS = {"STATIC", "SHARED", "MODULE", "OBJECT", "INTERFACE"}
+DEFAULT_S1_TARGET = "app"
+DEFAULT_S1_MANIFEST = "obj/workbench_sources.cmake"
+CUBEMX_MANIFEST = "obj/cmake/Usr/workbench_sources.cmake"
+CUBEMX_EXCLUDES = [
+    "source/core",
+    "source/stm_hal_ll",
+    "source/main.c",
+    "source/test/host",
+    "source/test/onchip",
+]
+CUBEMX_USR_CMAKE = """# Own application layer for a CubeMX-based project.
+cmake_minimum_required(VERSION 3.22)
+
+set(Usr_Root "${CMAKE_SOURCE_DIR}/../source")
+
+add_library(usr OBJECT)
+include("${CMAKE_CURRENT_LIST_DIR}/workbench_sources.cmake")
+
+target_include_directories(usr PUBLIC
+    "${Usr_Root}"
+)
+
+target_compile_definitions(usr PRIVATE
+)
+
+target_link_libraries(usr PUBLIC stm32cubemx)
+"""
+
+
+class BootstrapError(Exception):
+    exit_code = 1
+
+
+class BlockedError(BootstrapError):
+    exit_code = 3
+
+
+class StalePlanError(BootstrapError):
+    exit_code = 4
+
+
+class WriteError(BootstrapError):
+    exit_code = 5
+
+
+class ParseUnsupported(Exception):
+    pass
+
+
+@dataclass
+class Options:
+    target: str | None = None
+    source_roots: list[str] = field(default_factory=list)
+    include_dirs: list[str] = field(default_factory=list)
+    excludes: list[str] = field(default_factory=list)
+    mcu: str | None = None
+    cpu: str | None = None
+    fpu: str | None = None
+    float_abi: str | None = None
+    toolchain_file: str | None = None
+    startup: str | None = None
+    linker_script: str | None = None
+    libc: str | None = None
+
+
+def _clean_rel(value: str, *, allow_dot: bool = False) -> str:
+    text = str(value).strip().replace("\\", "/")
+    if allow_dot and text in (".", "./"):
+        return "."
+    return cmake_source.clean_rel(text)
+
+
+def _sha_bytes(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def _sha_file(path: Path) -> str:
+    return _sha_bytes(path.read_bytes())
+
+
+def _rel(root: Path, path: Path) -> str:
+    return path.resolve().relative_to(root.resolve()).as_posix()
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8-sig")
+
+
+def _json_text(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+
+
+def _is_within(root: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _walk_files(root: Path) -> Iterable[Path]:
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d.casefold() not in SKIP_DIRS and not d.startswith(".")
+        )
+        for name in sorted(filenames):
+            yield Path(dirpath) / name
+
+
+def _is_unrelated_cmake(root: Path, path: Path) -> bool:
+    rel = path.resolve().relative_to(root.resolve())
+    return any(part.casefold() in UNRELATED_PARTS for part in rel.parts[:-1])
+
+
+def _find_cmake_files(root: Path) -> tuple[list[Path], list[Path], list[Path]]:
+    all_cmake = [p for p in _walk_files(root) if p.name == "CMakeLists.txt"]
+    project = [p for p in all_cmake if not _is_unrelated_cmake(root, p)]
+    unrelated = [p for p in all_cmake if _is_unrelated_cmake(root, p)]
+    presets = [p for p in _walk_files(root) if p.name == "CMakePresets.json"]
+    return project, unrelated, presets
+
+
+def _find_non_cmake_markers(root: Path) -> list[str]:
+    found: list[str] = []
+    patterns = ("*.uvprojx", "*.uvproj", "*.uvmpw", "*.ewp", "*.eww", "*.eide")
+    for pattern in patterns:
+        found.extend(p.name for p in root.glob(pattern) if p.is_file())
+    for name in ("Makefile", "makefile", "GNUmakefile"):
+        if (root / name).is_file():
+            found.append(name)
+    if (root / ".eide").is_dir():
+        found.append(".eide")
+    return sorted(set(found))
+
+
+def _skip_comment(text: str, i: int) -> int:
+    j = text.find("\n", i)
+    return len(text) if j < 0 else j + 1
+
+
+def _skip_quote(text: str, i: int) -> int:
+    quote = text[i]
+    i += 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == quote:
+            return i + 1
+        i += 1
+    return i
+
+
+def _find_paren_end(text: str, start: int) -> int:
+    depth = 0
+    i = start
+    while i < len(text):
+        c = text[i]
+        if c == "#":
+            i = _skip_comment(text, i)
+            continue
+        if c in ('"', "'"):
+            i = _skip_quote(text, i)
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise ParseUnsupported("unbalanced CMake parentheses")
+
+
+def _scan_commands(text: str) -> list[dict[str, Any]]:
+    commands: list[dict[str, Any]] = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "#":
+            i = _skip_comment(text, i)
+            continue
+        if c in ('"', "'"):
+            i = _skip_quote(text, i)
+            continue
+        if c.isalpha() or c == "_":
+            j = i + 1
+            while j < len(text) and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            name = text[i:j]
+            k = j
+            while k < len(text) and text[k] in " \t\r\n":
+                k += 1
+            if k < len(text) and text[k] == "(":
+                end = _find_paren_end(text, k)
+                commands.append(
+                    {
+                        "name": name,
+                        "body": text[k + 1:end],
+                        "start": i,
+                        "end": end + 1,
+                    }
+                )
+                i = end + 1
+                continue
+            i = j
+            continue
+        i += 1
+    return commands
+
+
+def _tokenize_args(body: str) -> list[str]:
+    tokens: list[str] = []
+    cur: list[str] = []
+    quote: str | None = None
+    i = 0
+    while i < len(body):
+        c = body[i]
+        if quote is not None:
+            if c == "\\" and i + 1 < len(body):
+                cur.append(body[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            else:
+                cur.append(c)
+            i += 1
+            continue
+        if c in ('"', "'"):
+            quote = c
+            i += 1
+            continue
+        if c == "#":
+            j = body.find("\n", i)
+            i = len(body) if j < 0 else j + 1
+            continue
+        if c.isspace():
+            if cur:
+                tokens.append("".join(cur))
+                cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    if cur:
+        tokens.append("".join(cur))
+    return tokens
+
+
+_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_token(token: str, variables: dict[str, list[str]], depth: int = 0) -> list[str]:
+    if "$<" in token:
+        raise ParseUnsupported("generator expression")
+    if depth > 4:
+        raise ParseUnsupported("variable expansion deeper than 4")
+    if "${" not in token:
+        return [token]
+    exact = _VAR_RE.fullmatch(token)
+    if exact is not None:
+        name = exact.group(1)
+        values = variables.get(name)
+        if values is None:
+            raise ParseUnsupported(f"unresolved variable {name}")
+        result: list[str] = []
+        for value in values:
+            result.extend(_expand_token(value, variables, depth + 1))
+        return result
+    names = _VAR_RE.findall(token)
+    if not names:
+        raise ParseUnsupported("unsupported CMake variable syntax")
+    values_out = [token]
+    for name in names:
+        values = variables.get(name)
+        if values is None:
+            raise ParseUnsupported(f"unresolved variable {name}")
+        if len(values) != 1:
+            raise ParseUnsupported(f"list variable {name} embedded in a path")
+        replacement = values[0]
+        values_out = [v.replace("${" + name + "}", replacement) for v in values_out]
+    result: list[str] = []
+    for value in values_out:
+        result.extend(_expand_token(value, variables, depth + 1))
+    return result
+
+
+def _expand_tokens(tokens: list[str], variables: dict[str, list[str]]) -> list[str]:
+    result: list[str] = []
+    for token in tokens:
+        result.extend(_expand_token(token, variables))
+    return result
+
+
+def _is_compile_token(token: str) -> bool:
+    return Path(token).suffix.casefold() in COMPILE_SUFFIXES
+
+
+def _normalize_source_token(token: str, cmake_dir: Path, root: Path) -> str | None:
+    value = token.strip().replace("\\", "/")
+    if not value or "$<" in value or "${" in value:
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        path = cmake_dir / path
+    try:
+        path = path.resolve()
+        rel = path.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+    return rel.as_posix()
+
+
+def _is_startup_like(rel: str) -> bool:
+    name = Path(rel).name.casefold()
+    return name.startswith("startup") and Path(rel).suffix.casefold() in COMPILE_SUFFIXES
+
+
+def _parse_cmake_file(path: Path, root: Path) -> dict[str, Any]:
+    text = _read_text(path)
+    try:
+        commands = _scan_commands(text)
+    except ParseUnsupported as exc:
+        return {"path": path, "text": text, "targets": [], "target_sources": [], "includes": [], "unsafe": [str(exc)]}
+    builtin = {
+        "CMAKE_CURRENT_SOURCE_DIR": [str(path.parent.resolve())],
+        "CMAKE_CURRENT_LIST_DIR": [str(path.parent.resolve())],
+        "CMAKE_SOURCE_DIR": [str(root.resolve())],
+        "PROJECT_SOURCE_DIR": [str(root.resolve())],
+    }
+    variables: dict[str, list[str]] = dict(builtin)
+    unsafe: list[str] = []
+    targets: list[dict[str, Any]] = []
+    target_sources: list[dict[str, Any]] = []
+    includes: list[dict[str, Any]] = []
+    target_links: list[dict[str, Any]] = []
+    add_subdirs: list[str] = []
+    control_depth = 0
+    for cmd in commands:
+        cname = cmd["name"].casefold()
+        if cname in {"if", "foreach", "function", "macro", "while"}:
+            control_depth += 1
+            continue
+        if cname in {"endif", "endforeach", "endfunction", "endmacro", "endwhile"}:
+            control_depth = max(0, control_depth - 1)
+            continue
+        tokens = _tokenize_args(cmd["body"])
+        if not tokens:
+            continue
+        try:
+            if cname == "project":
+                values = _expand_tokens([tokens[0]], variables)
+                if values:
+                    variables.setdefault("PROJECT_NAME", [values[0]])
+                    variables.setdefault("CMAKE_PROJECT_NAME", [values[0]])
+            elif cname == "set":
+                if len(tokens) < 2:
+                    continue
+                if any(t.upper() in {"CACHE", "PARENT_SCOPE"} for t in tokens[1:]):
+                    unsafe.append("set with scope/cache")
+                if control_depth:
+                    unsafe.append("conditional set")
+                var = tokens[0]
+                if var in variables and var not in builtin:
+                    raise ParseUnsupported(f"variable redefined: {var}")
+                values = _expand_tokens(tokens[1:], variables)
+                variables[var] = values
+            elif cname in {"add_executable", "add_library"}:
+                expanded = _expand_tokens(tokens, variables)
+                if not expanded:
+                    continue
+                target_name = expanded[0]
+                rest = expanded[1:]
+                if any(t.upper() in {"ALIAS", "IMPORTED"} for t in rest):
+                    continue
+                if cname == "add_library":
+                    kind = next((t for t in rest if t.upper() in LIBRARY_KINDS), "STATIC")
+                    if kind.upper() == "INTERFACE":
+                        continue
+                else:
+                    kind = "EXECUTABLE"
+                if control_depth:
+                    unsafe.append("target inside conditional/control flow")
+                kept_raw: list[str] = [tokens[0]]
+                sources: list[str] = []
+                for raw in tokens[1:]:
+                    upper = raw.upper()
+                    if upper in {"WIN32", "MACOSX_BUNDLE", "EXCLUDE_FROM_ALL", "MANUAL_FINALIZATION", "ALIAS", "IMPORTED", "INTERFACE", "OBJECT", "STATIC", "SHARED", "MODULE", "UNKNOWN"}:
+                        kept_raw.append(raw)
+                        continue
+                    values = _expand_token(raw, variables)
+                    compile_values = [v for v in values if _is_compile_token(v)]
+                    if compile_values:
+                        for value in compile_values:
+                            rel = _normalize_source_token(value, path.parent, root)
+                            if rel is None:
+                                unsafe.append("source outside project")
+                                continue
+                            if _is_startup_like(rel):
+                                kept_raw.append(raw)
+                            else:
+                                sources.append(rel)
+                    else:
+                        kept_raw.append(raw)
+                targets.append(
+                    {
+                        "name": target_name,
+                        "kind": kind.upper(),
+                        "file": path,
+                        "command": cmd,
+                        "raw_tokens": tokens,
+                        "kept_raw": kept_raw,
+                        "sources": sorted(set(sources), key=str.casefold),
+                    }
+                )
+            elif cname == "target_sources":
+                expanded = _expand_tokens(tokens, variables)
+                if not expanded:
+                    continue
+                if control_depth:
+                    unsafe.append("target_sources inside conditional/control flow")
+                sources: list[str] = []
+                for raw in tokens[1:]:
+                    if raw.upper() in {"PRIVATE", "PUBLIC", "INTERFACE"}:
+                        continue
+                    for value in _expand_token(raw, variables):
+                        if _is_compile_token(value):
+                            rel = _normalize_source_token(value, path.parent, root)
+                            if rel is not None:
+                                sources.append(rel)
+                target_sources.append(
+                    {
+                        "target": expanded[0],
+                        "file": path,
+                        "sources": sorted(set(sources), key=str.casefold),
+                        "raw_tokens": tokens,
+                        "command": cmd,
+                    }
+                )
+            elif cname == "include":
+                expanded = _expand_tokens(tokens, variables)
+                arg = expanded[0] if expanded else tokens[0]
+                includes.append({"arg": arg, "raw": tokens[0], "command": cmd})
+            elif cname == "target_link_libraries":
+                expanded = _expand_tokens(tokens, variables)
+                if expanded:
+                    target_links.append({"target": expanded[0], "args": expanded[1:], "command": cmd})
+            elif cname == "add_subdirectory":
+                expanded = _expand_tokens(tokens, variables)
+                if expanded:
+                    add_subdirs.append(expanded[0])
+            elif cname == "list":
+                if tokens and tokens[0].upper() in {"APPEND", "REMOVE", "REMOVE_ITEM", "REMOVE_AT", "INSERT", "FILTER", "SORT", "REVERSE", "TRANSFORM"}:
+                    unsafe.append("list mutation")
+        except ParseUnsupported as exc:
+            unsafe.append(str(exc))
+    return {
+        "path": path,
+        "text": text,
+        "targets": targets,
+        "target_sources": target_sources,
+        "includes": includes,
+        "target_links": target_links,
+        "add_subdirs": add_subdirs,
+        "unsafe": sorted(set(unsafe)),
+        "variables": variables,
+    }
+
+
+def _all_targets(parsed_files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [target for parsed in parsed_files for target in parsed["targets"]]
+
+
+def _select_target(root: Path, parsed_files: list[dict[str, Any]], options: Options) -> tuple[dict[str, Any] | None, list[str]]:
+    targets = _all_targets(parsed_files)
+    if options.target:
+        matches = [t for t in targets if t["name"] == options.target]
+        if len(matches) == 1:
+            return matches[0], []
+        if not matches:
+            return None, [f"target not found: {options.target}"]
+        return None, ["multiple targets with requested name"]
+    executable = [t for t in targets if t["kind"] == "EXECUTABLE"]
+    preferred = [t for t in executable if t["file"].resolve() in {(root / "CMakeLists.txt").resolve(), (root / "obj" / "CMakeLists.txt").resolve()}]
+    if len(preferred) == 1:
+        return preferred[0], []
+    if len(preferred) > 1:
+        return None, ["multiple executable targets in project CMakeLists"]
+    if len(executable) == 1:
+        return executable[0], []
+    if len(executable) > 1:
+        return None, ["multiple executable targets"]
+    libraries = [t for t in targets if t["kind"] in {"STATIC", "SHARED", "MODULE", "OBJECT"}]
+    if len(libraries) == 1:
+        return libraries[0], []
+    if not targets:
+        return None, ["no CMake target found"]
+    return None, ["ambiguous CMake target"]
+
+
+def _scan_sources(root: Path, source_roots: list[str], excludes: list[str], excluded_files: set[str]) -> list[str]:
+    found: set[str] = set()
+    for source_root in source_roots:
+        base = root if source_root == "." else root / source_root
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d.casefold() not in SKIP_DIRS and not d.startswith(".")
+            )
+            for name in filenames:
+                path = Path(dirpath) / name
+                if path.suffix.casefold() not in COMPILE_SUFFIXES:
+                    continue
+                try:
+                    rel = path.resolve().relative_to(root.resolve()).as_posix()
+                except (OSError, ValueError):
+                    continue
+                if cmake_source.is_excluded(rel, excludes) or rel in excluded_files or _is_startup_like(rel):
+                    continue
+                found.add(rel)
+    return sorted(found, key=str.casefold)
+
+
+def _infer_source_roots(root: Path, sources: list[str], options: Options) -> list[str]:
+    if options.source_roots:
+        return [_clean_rel(value, allow_dot=True) for value in options.source_roots]
+    for candidate in ("source", "src", "Usr"):
+        if (root / candidate).is_dir() and all(
+            s == candidate or s.startswith(candidate + "/") for s in sources
+        ):
+            return [candidate]
+    return ["."]
+
+
+def _manifest_rel_for(cmake_file: Path, root: Path, manifest: str | None = None) -> str:
+    if manifest:
+        return _clean_rel(manifest)
+    return (cmake_file.parent / "workbench_sources.cmake").resolve().relative_to(root.resolve()).as_posix()
+
+
+def _manifest_include_info(parsed: dict[str, Any], target: dict[str, Any]) -> tuple[bool, bool]:
+    """Return (has_include, is_after_target)."""
+    found = False
+    after = False
+    for include in parsed["includes"]:
+        if "workbench_sources.cmake" in include["arg"]:
+            found = True
+            if include["command"]["start"] > target["command"]["start"]:
+                after = True
+    return found, after
+
+
+def _manifest_action(root: Path, rel: str, content: str) -> dict[str, Any] | None:
+    path = root / rel
+    if not path.exists():
+        return {
+            "kind": "create",
+            "path": rel,
+            "beforeHash": None,
+            "afterHash": _sha_bytes(content.encode("utf-8")),
+            "content": content,
+        }
+    old = path.read_bytes()
+    new = content.encode("utf-8")
+    if old == new:
+        return None
+    if not old.startswith(b"# Generated by tools/cmake_source.py. Do not edit by hand."):
+        raise ParseUnsupported(f"existing manifest is not generated by cmake_source.py: {rel}")
+    return {
+        "kind": "replace",
+        "path": rel,
+        "beforeHash": _sha_bytes(old),
+        "afterHash": _sha_bytes(new),
+        "content": content,
+    }
+
+
+def _existing_config(root: Path) -> dict[str, Any] | None:
+    config_path = root / "cmake-source.json"
+    if not config_path.is_file():
+        return None
+    try:
+        return cmake_source.load_config(root)
+    except cmake_source.CliError as exc:
+        raise ParseUnsupported(f"invalid cmake-source.json: {exc}") from exc
+
+
+def _config_json(config: dict[str, Any]) -> str:
+    ordered = {
+        "sourceRoots": config["sourceRoots"],
+        "target": config["target"],
+        "manifest": config["manifest"],
+        "exclude": config.get("exclude", []),
+        "sources": config.get("sources", []),
+        "includeDirs": config.get("includeDirs", []),
+        "includeVisibility": config.get("includeVisibility", "PUBLIC"),
+    }
+    return json.dumps(ordered, ensure_ascii=False, indent=2) + "\n"
+
+
+def _add_action(actions: list[dict[str, Any]], path: Path, root: Path, content: str) -> None:
+    rel = _rel(root, path)
+    new = content.encode("utf-8")
+    if path.exists():
+        old = path.read_bytes()
+        if old == new:
+            return
+        actions.append(
+            {
+                "kind": "replace",
+                "path": rel,
+                "beforeHash": _sha_bytes(old),
+                "afterHash": _sha_bytes(new),
+                "content": content,
+            }
+        )
+    else:
+        actions.append(
+            {
+                "kind": "create",
+                "path": rel,
+                "beforeHash": None,
+                "afterHash": _sha_bytes(new),
+                "content": content,
+            }
+        )
+
+
+def _collect_inputs(root: Path, template_files: list[str] | None = None) -> dict[str, Any]:
+    files: list[dict[str, str]] = []
+    for path in _walk_files(root):
+        rel = _rel(root, path)
+        if path.name in {"CMakeLists.txt", "CMakePresets.json", "cmake-source.json", "workbench.json"} or path.suffix.casefold() == ".cmake" or rel == "tool/build.py" or path.name == "workbench_sources.cmake":
+            files.append({"path": rel, "hash": _sha_file(path)})
+    files.sort(key=lambda item: item["path"].casefold())
+    templates: list[dict[str, str]] = []
+    for rel in sorted(set(template_files or [])):
+        path = TEMPLATE_ROOT / rel
+        if path.is_file():
+            templates.append({"path": rel, "hash": _sha_file(path)})
+    return {
+        "files": files,
+        "options": {},
+        "generator": {"name": TOOL_NAME, "version": GENERATOR_VERSION},
+        "templates": templates,
+    }
+
+
+def _make_plan_id(plan: dict[str, Any]) -> str:
+    canonical = {
+        "inputs": plan["inputs"],
+        "protectedPaths": sorted(plan["protectedPaths"]),
+        "actions": [
+            {
+                "kind": action["kind"],
+                "path": action["path"],
+                "beforeHash": action["beforeHash"],
+                "afterHash": action["afterHash"],
+            }
+            for action in plan["actions"]
+        ],
+    }
+    raw = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return _sha_bytes(raw.encode("utf-8"))
+
+
+def _base_plan(root: Path, options: Options) -> dict[str, Any]:
+    return {
+        "schemaVersion": 1,
+        "state": "ambiguous",
+        "status": "needs_manual",
+        "mode": "none",
+        "message": "",
+        "target": options.target,
+        "cmakeFiles": [],
+        "cmakeTargets": [],
+        "presets": [],
+        "sourceRoots": [],
+        "sources": [],
+        "excluded": [],
+        "includeDirs": [],
+        "missingInputs": [],
+        "protectedPaths": [],
+        "allowedWrites": [],
+        "warnings": [],
+        "inputs": {"files": [], "options": asdict(options), "generator": {"name": TOOL_NAME, "version": GENERATOR_VERSION}, "templates": []},
+        "actions": [],
+        "planId": "",
+    }
+
+
+def _finalize_plan(root: Path, plan: dict[str, Any], template_files: list[str] | None = None) -> dict[str, Any]:
+    plan["actions"].sort(key=lambda a: a["path"].casefold())
+    plan["allowedWrites"] = [a["path"] for a in plan["actions"]]
+    inputs = _collect_inputs(root, template_files)
+    inputs["options"] = asdict(options_from_plan(plan))
+    plan["inputs"] = inputs
+    plan["planId"] = _make_plan_id(plan)
+    return plan
+
+
+def options_from_plan(plan: dict[str, Any]) -> Options:
+    raw = plan.get("inputs", {}).get("options", {})
+    if not isinstance(raw, dict):
+        return Options()
+    return Options(
+        target=raw.get("target"),
+        source_roots=list(raw.get("source_roots", [])),
+        include_dirs=list(raw.get("include_dirs", [])),
+        excludes=list(raw.get("excludes", [])),
+        mcu=raw.get("mcu"),
+        cpu=raw.get("cpu"),
+        fpu=raw.get("fpu"),
+        float_abi=raw.get("float_abi"),
+        toolchain_file=raw.get("toolchain_file"),
+        startup=raw.get("startup"),
+        linker_script=raw.get("linker_script"),
+        libc=raw.get("libc"),
+    )
+
+
+def _template_file(rel: str) -> str:
+    return _read_text(TEMPLATE_ROOT / rel)
+
+
+def _add_template_files(root: Path, actions: list[dict[str, Any]], rels: list[str], warnings: list[str]) -> None:
+    for rel in rels:
+        path = root / rel
+        content = _template_file(rel)
+        if path.exists():
+            if path.read_bytes() != content.encode("utf-8"):
+                raise ParseUnsupported(f"existing file conflicts with template: {rel}")
+            continue
+        actions.append(
+            {
+                "kind": "create",
+                "path": rel,
+                "beforeHash": None,
+                "afterHash": _sha_bytes(content.encode("utf-8")),
+                "content": content,
+            }
+        )
+
+
+def _plan_s1(root: Path, options: Options) -> dict[str, Any]:
+    plan = _base_plan(root, options)
+    plan["state"] = "no_cmake"
+    plan["mode"] = "bootstrap"
+    missing: list[str] = []
+    if not options.target:
+        missing.append("target")
+    for key in ("mcu", "cpu", "fpu", "float_abi", "libc", "toolchain_file", "startup", "linker_script"):
+        if not getattr(options, key):
+            missing.append(key.replace("_", "-"))
+    plan["missingInputs"] = missing
+    if missing:
+        plan["status"] = "needs_input"
+        plan["message"] = "missing required S1 bootstrap inputs"
+        return _finalize_plan(root, plan)
+    if options.cpu != "cortex-m7" or options.fpu != "fpv5-d16" or options.float_abi != "hard" or options.libc != "none":
+        plan["status"] = "out_of_scope"
+        plan["message"] = "S1 first version supports only the Cortex-M7/fpv5-d16/hard-float/-nostdlib template profile"
+        return _finalize_plan(root, plan)
+    if (
+        options.toolchain_file != "obj/cmake/arm-none-eabi.cmake"
+        or options.startup != "obj/startup.c"
+        or options.linker_script != "obj/linker.ld"
+    ):
+        plan["status"] = "needs_manual"
+        plan["message"] = "S1 first version requires the template build paths obj/cmake/arm-none-eabi.cmake, obj/startup.c and obj/linker.ld"
+        return _finalize_plan(root, plan)
+    target = options.target or DEFAULT_S1_TARGET
+    plan["target"] = target
+    source_roots = [_clean_rel(v, allow_dot=True) for v in options.source_roots] if options.source_roots else ["source"]
+    for root_rel in source_roots:
+        if not (root / root_rel).is_dir():
+            plan["status"] = "needs_input"
+            plan["missingInputs"].append(f"source-root:{root_rel}")
+            plan["message"] = f"source root does not exist: {root_rel}"
+            return _finalize_plan(root, plan)
+    excludes = sorted({_clean_rel(v) for v in options.excludes}, key=str.casefold)
+    excluded_files = {_clean_rel(options.startup), _clean_rel(options.linker_script)}
+    sources = _scan_sources(root, source_roots, excludes, excluded_files)
+    if not sources:
+        plan["status"] = "needs_input"
+        plan["missingInputs"].append("sources")
+        plan["message"] = "no .c/.S sources found under the selected source roots"
+        return _finalize_plan(root, plan)
+    plan["sourceRoots"] = source_roots
+    plan["sources"] = sources
+    plan["excluded"] = excludes
+    config_path = root / "cmake-source.json"
+    if config_path.exists():
+        try:
+            existing = _existing_config(root)
+        except ParseUnsupported as exc:
+            plan["status"] = "needs_manual"
+            plan["message"] = str(exc)
+            return _finalize_plan(root, plan)
+        if existing is not None:
+            if existing["target"] != target or existing["manifest"] != DEFAULT_S1_MANIFEST or existing["sourceRoots"] != source_roots:
+                plan["status"] = "needs_manual"
+                plan["message"] = "existing cmake-source.json conflicts with the bootstrap plan"
+                return _finalize_plan(root, plan)
+            config = existing
+        else:
+            config = None
+    else:
+        config = None
+    if config is None:
+        config = {
+            "sourceRoots": source_roots,
+            "target": target,
+            "manifest": DEFAULT_S1_MANIFEST,
+            "exclude": excludes,
+            "sources": sources,
+            "includeDirs": sorted({_clean_rel(v) for v in options.include_dirs}, key=str.casefold),
+            "includeVisibility": "PUBLIC",
+        }
+    actions: list[dict[str, Any]] = []
+    template_files = [
+        "obj/CMakeLists.txt",
+        "obj/CMakePresets.json",
+        "obj/linker.ld",
+        "obj/startup.c",
+        "obj/cmake/arm-none-eabi.cmake",
+    ]
+    try:
+        _add_template_files(root, actions, template_files, plan["warnings"])
+        manifest_rel = config["manifest"]
+        manifest_content = cmake_source.render_manifest(root, config)
+        manifest_action = _manifest_action(root, manifest_rel, manifest_content)
+        if manifest_action is not None:
+            actions.append(manifest_action)
+        if config_path.exists():
+            # Existing config is authoritative; never rewrite it in bootstrap.
+            pass
+        else:
+            actions.append(
+                {
+                    "kind": "create",
+                    "path": "cmake-source.json",
+                    "beforeHash": None,
+                    "afterHash": _sha_bytes(_config_json(config).encode("utf-8")),
+                    "content": _config_json(config),
+                }
+            )
+        workbench_json = root / "workbench.json"
+        tool_build = root / "tool" / "build.py"
+        if not workbench_json.exists() and not tool_build.exists():
+            template_wb = json.loads(_template_file("workbench.json"))
+            template_wb["name"] = root.name
+            wb_content = _json_text(template_wb)
+            _add_action(actions, workbench_json, root, wb_content)
+            _add_action(actions, tool_build, root, _template_file("tool/build.py"))
+            template_files.extend(["workbench.json", "tool/build.py"])
+        elif workbench_json.exists() != tool_build.exists():
+            plan["warnings"].append("workbench.json/tool/build.py pair is incomplete; left untouched for manual review")
+    except ParseUnsupported as exc:
+        plan["status"] = "needs_manual"
+        plan["message"] = str(exc)
+        plan["actions"] = []
+        return _finalize_plan(root, plan)
+    plan["actions"] = actions
+    plan["status"] = "ready"
+    plan["mode"] = "bootstrap"
+    plan["message"] = "template-compatible S1 bootstrap plan is ready"
+    return _finalize_plan(root, plan, template_files)
+
+
+def _append_include_after_target(text: str, target: dict[str, Any], manifest_rel: str) -> str:
+    cmd = target["command"]
+    kept = target["kept_raw"]
+    new_call = f"{cmd['name']}({' '.join(kept)})"
+    new_text = text[:cmd["start"]] + new_call + text[cmd["end"]:]
+    end = cmd["start"] + len(new_call)
+    insert = f"\ninclude(${{CMAKE_CURRENT_LIST_DIR}}/{manifest_rel})\n"
+    return new_text[:end] + insert + new_text[end:]
+
+
+def _patch_cubemx_top(text: str, project_target: str) -> str | None:
+    if "add_subdirectory(cmake/Usr)" not in text:
+        lines = text.splitlines(keepends=True)
+        insert_at = None
+        for i, line in enumerate(lines):
+            if "add_subdirectory(cmake/stm32cubemx)" in line:
+                insert_at = i + 1
+                break
+        if insert_at is None:
+            for i, line in enumerate(lines):
+                if "add_executable(" in line:
+                    insert_at = i + 1
+                    break
+        if insert_at is None:
+            return None
+        lines.insert(insert_at, "add_subdirectory(cmake/Usr)\n")
+        text = "".join(lines)
+    if "usr" not in text:
+        # Add usr to the first target_link_libraries command, preferably one
+        # that links stm32cubemx or the firmware executable.
+        try:
+            commands = _scan_commands(text)
+        except ParseUnsupported:
+            return None
+        chosen = None
+        for cmd in commands:
+            if cmd["name"].casefold() != "target_link_libraries":
+                continue
+            tokens = _tokenize_args(cmd["body"])
+            if not tokens:
+                continue
+            if "stm32cubemx" in tokens or (tokens and tokens[0] == project_target):
+                chosen = cmd
+                break
+        if chosen is None:
+            for cmd in commands:
+                if cmd["name"].casefold() == "target_link_libraries":
+                    chosen = cmd
+                    break
+        if chosen is None:
+            return None
+        body = chosen["body"]
+        trimmed = body.rstrip()
+        if not trimmed.endswith(")"):
+            # _scan_commands strips the outer parentheses from body.
+            pass
+        new_body = body.rstrip() + "\n    usr\n"
+        text = text[:chosen["start"]] + "target_link_libraries(" + new_body + ")" + text[chosen["end"]:]
+    return text
+
+
+def _plan_cubemx(root: Path, options: Options, parsed_files: list[dict[str, Any]], plan: dict[str, Any]) -> dict[str, Any]:
+    plan["state"] = "existing_cmake"
+    plan["mode"] = "adapt"
+    plan["target"] = "usr"
+    plan["protectedPaths"] = sorted(
+        {
+            "obj/cmake/stm32cubemx",
+            "source/core",
+            "source/stm_hal_ll",
+            "source/main.c",
+        }
+    )
+    existing = None
+    if (root / "cmake-source.json").exists():
+        try:
+            existing = _existing_config(root)
+        except ParseUnsupported as exc:
+            plan["status"] = "needs_manual"
+            plan["message"] = str(exc)
+            return _finalize_plan(root, plan)
+    source_roots = list(existing["sourceRoots"]) if existing else (options.source_roots or ["source"])
+    source_roots = [_clean_rel(v, allow_dot=True) for v in source_roots]
+    excludes = sorted(
+        {_clean_rel(v) for v in (existing["exclude"] if existing else (options.excludes or CUBEMX_EXCLUDES))},
+        key=str.casefold,
+    )
+    excluded_files = {_clean_rel(v) for v in (options.startup, options.linker_script) if v}
+    if existing:
+        sources = existing["sources"]
+        manifest = existing["manifest"]
+        include_dirs = existing["includeDirs"]
+        visibility = existing["includeVisibility"]
+    else:
+        sources = _scan_sources(root, source_roots, excludes, excluded_files)
+        manifest = CUBEMX_MANIFEST
+        include_dirs = sorted({_clean_rel(v) for v in options.include_dirs}, key=str.casefold)
+        visibility = "PUBLIC"
+    config = {
+        "sourceRoots": source_roots,
+        "target": "usr",
+        "manifest": manifest,
+        "exclude": excludes,
+        "sources": sources,
+        "includeDirs": include_dirs,
+        "includeVisibility": visibility,
+    }
+    plan["sourceRoots"] = source_roots
+    plan["sources"] = sources
+    plan["excluded"] = excludes
+    plan["includeDirs"] = include_dirs
+    actions: list[dict[str, Any]] = []
+    try:
+        usr_cmake = root / "obj" / "cmake" / "Usr" / "CMakeLists.txt"
+        if not usr_cmake.exists():
+            _add_action(actions, usr_cmake, root, CUBEMX_USR_CMAKE)
+        else:
+            usr_text = _read_text(usr_cmake)
+            if "workbench_sources.cmake" not in usr_text:
+                marker = "add_library(usr OBJECT)"
+                if marker not in usr_text:
+                    raise ParseUnsupported("existing Usr CMakeLists has no add_library(usr OBJECT)")
+                new_usr = usr_text.replace(
+                    marker,
+                    marker + '\ninclude("${CMAKE_CURRENT_LIST_DIR}/workbench_sources.cmake")',
+                    1,
+                )
+                _add_action(actions, usr_cmake, root, new_usr)
+        top = root / "obj" / "CMakeLists.txt"
+        if not top.exists():
+            raise ParseUnsupported("CubeMX project has no obj/CMakeLists.txt")
+        top_text = _read_text(top)
+        patched_top = _patch_cubemx_top(top_text, options.target or "")
+        if patched_top is None:
+            raise ParseUnsupported("cannot identify top-level CMakeLists integration point for usr")
+        if patched_top != top_text:
+            _add_action(actions, top, root, patched_top)
+        config_path = root / "cmake-source.json"
+        if existing is None:
+            _add_action(actions, config_path, root, _config_json(config))
+        else:
+            if existing["target"] != "usr" or existing["manifest"] != manifest:
+                raise ParseUnsupported("existing cmake-source.json conflicts with CubeMX Usr plan")
+        manifest_content = cmake_source.render_manifest(root, config)
+        manifest_action = _manifest_action(root, manifest, manifest_content)
+        if manifest_action is not None:
+            actions.append(manifest_action)
+    except ParseUnsupported as exc:
+        plan["status"] = "needs_manual"
+        plan["message"] = str(exc)
+        plan["actions"] = []
+        return _finalize_plan(root, plan)
+    plan["actions"] = actions
+    plan["status"] = "ready"
+    plan["message"] = "CubeMX Usr layer adaptation plan is ready"
+    return _finalize_plan(root, plan)
+
+
+def _plan_existing(root: Path, options: Options, parsed_files: list[dict[str, Any]], plan: dict[str, Any]) -> dict[str, Any]:
+    plan["state"] = "existing_cmake"
+    plan["mode"] = "adapt"
+    target, errors = _select_target(root, parsed_files, options)
+    if target is None:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "; ".join(errors) or "no target"
+        return _finalize_plan(root, plan)
+    plan["target"] = target["name"]
+    parsed = next(p for p in parsed_files if p["path"] == target["file"])
+    if parsed["unsafe"]:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "; ".join(parsed["unsafe"])
+        return _finalize_plan(root, plan)
+    existing = None
+    if (root / "cmake-source.json").exists():
+        try:
+            existing = _existing_config(root)
+        except ParseUnsupported as exc:
+            plan["state"] = "ambiguous"
+            plan["status"] = "needs_manual"
+            plan["message"] = str(exc)
+            return _finalize_plan(root, plan)
+    if existing is not None and existing["target"] != target["name"]:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "existing cmake-source.json target conflicts with selected CMake target"
+        return _finalize_plan(root, plan)
+    has_include, after = _manifest_include_info(parsed, target)
+    if has_include and not after:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "workbench_sources.cmake is included before the target is created"
+        return _finalize_plan(root, plan)
+    explicit_sources = list(target["sources"])
+    extra_target_sources: list[str] = []
+    for entry in parsed["target_sources"]:
+        if entry["target"] == target["name"]:
+            for source in entry["sources"]:
+                if not _is_startup_like(source):
+                    extra_target_sources.append(source)
+    if extra_target_sources:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "target_sources() carries explicit user sources that cannot be safely migrated"
+        return _finalize_plan(root, plan)
+    if has_include and explicit_sources:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "explicit target sources coexist with workbench_sources.cmake (dual source truth)"
+        return _finalize_plan(root, plan)
+    config: dict[str, Any] | None = existing
+    manifest_rel: str
+    if existing is None:
+        manifest_rel = _manifest_rel_for(target["file"], root)
+        source_roots = _infer_source_roots(root, explicit_sources, options)
+        excludes = sorted({_clean_rel(v) for v in options.excludes}, key=str.casefold)
+        config = {
+            "sourceRoots": source_roots,
+            "target": target["name"],
+            "manifest": manifest_rel,
+            "exclude": excludes,
+            "sources": explicit_sources,
+            "includeDirs": sorted({_clean_rel(v) for v in options.include_dirs}, key=str.casefold),
+            "includeVisibility": "PUBLIC",
+        }
+    else:
+        manifest_rel = existing["manifest"]
+        source_roots = existing["sourceRoots"]
+        excludes = existing["exclude"]
+        config = existing
+    plan["sourceRoots"] = source_roots
+    plan["sources"] = config["sources"]
+    plan["excluded"] = excludes
+    plan["includeDirs"] = config["includeDirs"]
+    actions: list[dict[str, Any]] = []
+    try:
+        if has_include:
+            # Already manifest-driven. Existing config is authoritative; only
+            # create a missing manifest if a config exists.
+            if existing is None:
+                raise ParseUnsupported("manifest is included but cmake-source.json is missing")
+            manifest_content = cmake_source.render_manifest(root, config)
+            manifest_action = _manifest_action(root, manifest_rel, manifest_content)
+            if manifest_action is not None:
+                actions.append(manifest_action)
+        else:
+            if existing is not None:
+                # An existing config is authoritative; do not silently replace
+                # a source list that disagrees with the target enumeration.
+                if sorted(config["sources"], key=str.casefold) != sorted(explicit_sources, key=str.casefold):
+                    raise ParseUnsupported("existing cmake-source.json sources conflict with CMake target sources")
+            # Ensure the variable model did not hide a shared variable.
+            for raw in target["raw_tokens"]:
+                for name in _VAR_RE.findall(raw):
+                    if name in {"PROJECT_NAME", "CMAKE_PROJECT_NAME"}:
+                        continue
+                    if name not in parsed["variables"]:
+                        raise ParseUnsupported(f"unresolved variable {name}")
+                    for other in parsed["targets"]:
+                        if other is target:
+                            continue
+                        if any(name in raw_other for raw_other in other["raw_tokens"]):
+                            raise ParseUnsupported(f"source variable {name} is shared with another target")
+            if not explicit_sources:
+                raise ParseUnsupported("no explicit target sources to switch")
+            manifest_content = cmake_source.render_manifest(root, config)
+            manifest_action = _manifest_action(root, manifest_rel, manifest_content)
+            if manifest_action is not None:
+                actions.append(manifest_action)
+            new_cmake_text = _append_include_after_target(parsed["text"], target, manifest_rel)
+            _add_action(actions, target["file"], root, new_cmake_text)
+            if existing is None:
+                _add_action(actions, root / "cmake-source.json", root, _config_json(config))
+    except ParseUnsupported as exc:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = str(exc)
+        plan["actions"] = []
+        return _finalize_plan(root, plan)
+    plan["actions"] = actions
+    plan["status"] = "ready"
+    plan["message"] = "existing CMake adaptation plan is ready"
+    return _finalize_plan(root, plan)
+
+
+def make_plan(root: Path | str, options: Options | None = None) -> dict[str, Any]:
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise BootstrapError(f"project directory does not exist: {root}")
+    options = options or Options()
+    project_files, unrelated_files, presets = _find_cmake_files(root)
+    markers = _find_non_cmake_markers(root)
+    plan = _base_plan(root, options)
+    plan["presets"] = [_rel(root, p) for p in presets]
+    plan["cmakeFiles"] = [_rel(root, p) for p in project_files]
+    parsed_files = [_parse_cmake_file(p, root) for p in project_files]
+    all_targets = _all_targets(parsed_files)
+    plan["cmakeTargets"] = [{"name": t["name"], "kind": t["kind"], "file": _rel(root, t["file"])} for t in all_targets]
+    cubemx = (root / "obj" / "cmake" / "stm32cubemx" / "CMakeLists.txt").is_file()
+    if project_files and markers:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "CMake and non-CMake build markers coexist; cannot choose primary build"
+        return _finalize_plan(root, plan)
+    if not project_files:
+        if markers:
+            plan["state"] = "unsupported"
+            plan["status"] = "out_of_scope"
+            plan["message"] = "non-CMake build system is out of scope for the first version"
+            return _finalize_plan(root, plan)
+        if unrelated_files or presets:
+            plan["state"] = "ambiguous"
+            plan["status"] = "needs_manual"
+            plan["message"] = "CMake files exist but no project firmware target was identified"
+            return _finalize_plan(root, plan)
+        return _plan_s1(root, options)
+    if markers and project_files:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "CMake and non-CMake build markers coexist; cannot choose primary build"
+        return _finalize_plan(root, plan)
+    if cubemx:
+        return _plan_cubemx(root, options, parsed_files, plan)
+    if not all_targets:
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_manual"
+        plan["message"] = "CMake files exist but no target could be identified"
+        return _finalize_plan(root, plan)
+    return _plan_existing(root, options, parsed_files, plan)
+
+
+def detect_project(root: Path | str, options: Options | None = None) -> dict[str, Any]:
+    return make_plan(root, options or Options())
+
+
+def _verify_inputs(root: Path, plan: dict[str, Any]) -> None:
+    action_after = {
+        action["path"]: action["afterHash"] for action in plan.get("actions", [])
+    }
+    for entry in plan.get("inputs", {}).get("files", []):
+        path = root / entry["path"]
+        current = _sha_file(path) if path.is_file() else None
+        if current == action_after.get(entry["path"]):
+            continue
+        if current != entry["hash"]:
+            raise StalePlanError(f"input changed: {entry['path']}")
+    for entry in plan.get("inputs", {}).get("templates", []):
+        path = TEMPLATE_ROOT / entry["path"]
+        if not path.is_file() or _sha_file(path) != entry["hash"]:
+            raise StalePlanError(f"template changed: {entry['path']}")
+
+
+def _is_protected(rel: str, protected: list[str]) -> bool:
+    for item in protected:
+        prefix = item.rstrip("/")
+        if rel == prefix or rel.startswith(prefix + "/"):
+            return True
+    return False
+
+
+def apply_plan(root: Path | str, plan: dict[str, Any]) -> dict[str, Any]:
+    root = Path(root).resolve()
+    if plan.get("status") != "ready":
+        raise BlockedError(f"plan status is not ready: {plan.get('status')}")
+    if _make_plan_id(plan) != plan.get("planId"):
+        raise StalePlanError("planId does not match plan contents")
+    _verify_inputs(root, plan)
+    allowed = set(plan.get("allowedWrites", []))
+    protected = list(plan.get("protectedPaths", []))
+    actions = list(plan.get("actions", []))
+    for action in actions:
+        rel = action["path"]
+        if rel not in allowed or _is_protected(rel, protected):
+            raise StalePlanError(f"path is not allowed: {rel}")
+        content = action.get("content", "")
+        if _sha_bytes(content.encode("utf-8")) != action["afterHash"]:
+            raise StalePlanError(f"action content hash mismatch: {rel}")
+        path = root / rel
+        if not _is_within(root, path):
+            raise StalePlanError(f"path escapes project: {rel}")
+        current_hash = _sha_file(path) if path.is_file() else None
+        if current_hash == action["afterHash"]:
+            continue
+        if action["beforeHash"] is None:
+            if path.exists():
+                raise StalePlanError(f"target already exists: {rel}")
+        elif current_hash != action["beforeHash"]:
+            raise StalePlanError(f"beforeHash mismatch: {rel}")
+    backups: dict[Path, bytes | None] = {}
+    changed: list[Path] = []
+    try:
+        for action in actions:
+            path = root / action["path"]
+            current_hash = _sha_file(path) if path.is_file() else None
+            if current_hash == action["afterHash"]:
+                continue
+            if path not in backups:
+                backups[path] = path.read_bytes() if path.exists() else None
+            content = action.get("content", "")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".cmake-bootstrap.tmp")
+            tmp.write_text(content, encoding="utf-8", newline="\n")
+            os.replace(tmp, path)
+            changed.append(path)
+    except OSError as exc:
+        for path in reversed(changed):
+            old = backups.get(path)
+            try:
+                if old is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(old)
+            except OSError:
+                pass
+        for path, old in backups.items():
+            if old is None and path.exists() and path not in changed:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        raise WriteError(f"write failed and changes were rolled back: {exc}") from exc
+    return {"status": "applied", "changed": [_rel(root, p) for p in changed], "actions": len(actions)}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Bootstrap or adapt CMake build files.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("detect", "plan", "apply"):
+        p = sub.add_parser(name)
+        p.add_argument("--root", required=True)
+        p.add_argument("--json", action="store_true")
+        if name == "plan":
+            p.add_argument("--target")
+            p.add_argument("--source-root", action="append", default=[], dest="source_roots")
+            p.add_argument("--include-dir", action="append", default=[], dest="include_dirs")
+            p.add_argument("--exclude", action="append", default=[], dest="excludes")
+            p.add_argument("--mcu")
+            p.add_argument("--cpu")
+            p.add_argument("--fpu")
+            p.add_argument("--float-abi", dest="float_abi")
+            p.add_argument("--toolchain-file", dest="toolchain_file")
+            p.add_argument("--startup")
+            p.add_argument("--linker-script", dest="linker_script")
+            p.add_argument("--libc")
+        if name == "apply":
+            p.add_argument("--plan", required=True)
+    return parser
+
+
+def _options_from_args(args: argparse.Namespace) -> Options:
+    return Options(
+        target=getattr(args, "target", None),
+        source_roots=list(getattr(args, "source_roots", []) or []),
+        include_dirs=list(getattr(args, "include_dirs", []) or []),
+        excludes=list(getattr(args, "excludes", []) or []),
+        mcu=getattr(args, "mcu", None),
+        cpu=getattr(args, "cpu", None),
+        fpu=getattr(args, "fpu", None),
+        float_abi=getattr(args, "float_abi", None),
+        toolchain_file=getattr(args, "toolchain_file", None),
+        startup=getattr(args, "startup", None),
+        linker_script=getattr(args, "linker_script", None),
+        libc=getattr(args, "libc", None),
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    root = Path(args.root).resolve()
+    try:
+        if args.command == "apply":
+            try:
+                plan = json.loads(Path(args.plan).read_text(encoding="utf-8-sig"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise StalePlanError(f"cannot read plan: {exc}") from exc
+            result = apply_plan(root, plan)
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                print(f"applied {result['actions']} actions, changed {len(result['changed'])} files")
+            return 0
+        options = _options_from_args(args)
+        plan = detect_project(root, options) if args.command == "detect" else make_plan(root, options)
+        if args.json:
+            print(json.dumps(plan, ensure_ascii=False, indent=2))
+        else:
+            print(f"{plan['state']} / {plan['status']}: {plan['message']}")
+        if args.command == "plan" and plan["status"] != "ready":
+            return 3
+        return 0
+    except BootstrapError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.exit_code
+    except ParseUnsupported as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
