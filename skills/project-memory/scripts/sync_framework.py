@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Synchronize the framework release snapshot from its single maintenance source.
+"""Import or compare the framework release package against an explicit upstream directory.
 
-Maintenance source: any repository's ``tool/project_memory/`` directory.
-Install snapshot:   ``<skill>/assets/framework/`` (shipped with this skill).
+Upstream option:   any directory explicitly supplied with ``--source``.
+Release package:   ``<skill>/assets/framework/`` (shipped with this skill).
 
-The snapshot is generated, never hand-edited. The maintenance source stays the
-only place where framework code and docs are edited; this script makes drift
-detectable by comparing bytes and by running the framework's own package check.
+The shipped package is self-contained; target projects do not need a fixed tool directory.
+Maintainers can use this script to import/compare an explicit upstream and run the package check.
 
 Usage:
-  python sync_framework.py --source <path-to-tool/project_memory>            # verify
-  python sync_framework.py --source <path-to-tool/project_memory> --sync     # rebuild
+  python sync_framework.py --source <explicit-upstream-dir>            # verify
+  python sync_framework.py --source <explicit-upstream-dir> --sync     # import
   python sync_framework.py --source <path> --skill <skill-dir> --sync
 """
 from __future__ import annotations
@@ -77,10 +76,10 @@ def compare(source: Path, snapshot: Path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True,
-                        help="maintenance source: <repo>/tool/project_memory")
+                        help="explicit upstream framework directory to compare or import")
     parser.add_argument("--skill", help="skill directory (default: parent of scripts/)")
     parser.add_argument("--sync", action="store_true",
-                        help="rebuild assets/framework/ from the maintenance source")
+                        help="rebuild assets/framework/ from the explicit upstream")
     args = parser.parse_args()
 
     source = Path(args.source).resolve()

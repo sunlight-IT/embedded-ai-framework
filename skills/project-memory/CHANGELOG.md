@@ -12,6 +12,18 @@
 - **工程侧不设 skill 日志**：接入新工程、生成配置、覆盖工具目录等事实留在目标工程
   自身的配置说明与工作日志中，不写进本文件，也不写进来源工程 `doc/worklog/`。
 
+## v1.1.2 — 2026-12-21 — 角色卡去项目化并统一 project-memory 默认布局
+
+- Goal: 去除角色卡中具体芯片、源码目录、构建产物路径、工作台目录和固定调度时间等项目假设；统一 `project-memory` 文档、模板与 `init` 实现的默认布局，消除 `doc/`、`tool/project_memory/` 与中性 `memory/` + `logs/` 并存的歧义。
+- Changed:
+  - `agents/README.md`、`agents/cmake-builder.md`、`agents/driver.md`、`agents/hardware-intake.md`、`agents/project-memory.md`、`agents/toolchain.md`：改为配置/skill 驱动。删除具体芯片与模块名、固定源码/构建/文档/工作台目录、既有项目调度时间和旧规格编号；输入、交付物、边界和串行约束只引用项目配置、项目规则或所加载 skill。
+  - `skills/project-memory/SKILL.md`、`references/workflow.md`、`references/configuration.md`、`references/installation.md`：明确统一默认布局为仓库根 `project-memory.json` + `memoryRoot=memory` + `worklogRoot=logs` + `worklogIndex=logs/INDEX.md` + 空 `formalIndexes`，子路径为 `memory/RULES.md`、`memory/templates/daily-review.md`、`memory/AI_POLICY.md`、`memory/INDEX.md`、`memory/STATUS.md`、`memory/{pending,staging,reviewed,.runtime}`；项目变更布局必须显式改配置。框架缺省直接使用 `<skill>/assets/framework/`，不要求复制到固定 `tool/project_memory/`；`sync_framework.py` 文档改为显式上游导入/比对工具。
+  - `assets/framework/{README.md,VERSION,templates/daily-review.md}`、`assets/framework/docs/{CONFIGURATION,PORTING,UPGRADE,USAGE}.md`：发布包文档同步统一默认布局，移除迁移来源工程与旧 `tool/project_memory` 路径假设；`VERSION.source` 改为框架仓库内发布包相对路径；按规范 LF 重建 14 个发布文件摘要 `MANIFEST.sha256`。旧 `doc/` 配置仅作为显式标记的兼容回退保留，不是新项目默认。
+  - 根 `README.md`：初始化说明补充 project-memory 的统一默认布局与配置驱动原则。
+- Verified: `project_memory.py verify-package --package-dir <assets/framework>` → `ok=true`, `files=14`, `frameworkVersion=1.1.0`；`python -B -X utf8 -m unittest discover -s assets/framework/tests -p test_*.py` → 94 tests passed (2 skipped)；角色卡与框架说明不再含旧工程/固定布局词；`check_skill_log.py` 校验通过（manifest `82f6b8cbefe163ea`）。
+- Open: 本次不改变 CLI 状态机、候选格式或项目已有配置，不迁移任何目标工程的数据目录；既有使用 `doc/memory`、`doc/worklog` 的工程是一次显式项目配置，继续由该项目配置驱动，不是框架默认。`VERSION` 按发布包兼容口径保持 frameworkVersion 1.1.0；skill 本体版本为 1.1.2。
+- manifest: `82f6b8cbefe163ea`
+
 ## v1.1.1 — 2026-12-21 — 修复框架快照的 LF 内容摘要
 
 - Goal: 修复新工程按 README 拉取后 `verify-package` 失败（exit 4）的问题：v1.1.0 快照的 `MANIFEST.sha256` 中有 8 个条目仍是规范化前的摘要，与仓库按 `.gitattributes` 检出的 LF 内容不一致。

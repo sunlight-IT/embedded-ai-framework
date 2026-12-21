@@ -1,15 +1,13 @@
 # 项目配置契约（configVersion 1）
 
 本文件属于框架副本，定义 `project-memory.json` 的 schema、路径解析、安全约束和接入方式。
-它不承载任何项目的知识分类、板级事实或 AI 授权规则；那些内容属于项目自己的
-`projectRules` / `aiPolicy`（当前工程暂由 `doc/memory/RULES.md` 与
-`doc/memory/AI_REVIEW.md` 承担，阶段 B 再拆分）。
+它不承载任何项目的知识分类、板级事实或 AI 授权规则；那些内容属于项目配置指向的
+`projectRules` / `aiPolicy`。
 
-**实施状态：**阶段 A（配置化 + `validate-config` + 路径安全 + 不同目录布局验证）与
-固定版本完整包（`VERSION` / `MANIFEST.sha256` / 通用 `docs/` / 通用模板 / `verify-package` /
-幂等 `init`）已实施；复制清单见 `PORTING.md`，升级见 `UPGRADE.md`，AI 调用见 `USAGE.md`。
-阶段 B（项目规则与 AI 策略正式分层）、D（harness 接入与第二项目真实试用）尚未实施；
-仍不启用框架级策略执行，不改变候选格式或现有自动化任务。
+**实施状态：**配置化校验、路径安全、不同目录布局验证与固定版本发布包
+（`VERSION` / `MANIFEST.sha256` / 通用 `docs/` / 通用模板 / `verify-package` / 幂等 `init`）已实施。
+复制/定位清单见 `PORTING.md`，升级见 `UPGRADE.md`，AI 调用见 `USAGE.md`。
+`review` 策略目前只校验和记录，框架不替项目调度或扩大授权。
 
 ## 1. 配置发现顺序
 
@@ -21,9 +19,9 @@
 3. 两者都没有时：普通命令回退内置 legacy 布局并向 stderr 输出弃用提示；
    `validate-config` 以退出码 2 失败（它必须校验真实配置）。
 
-`--config` 是可选的，但推荐所有 harness 显式传入。legacy 回退的**弃用周期**：阶段 A~C
-（自 2026-12-10 起）；阶段 D 起配置成为必需，内置 legacy 路径移除。legacy 布局与当前工程
-配置逐字节等价，仅用于兼容尚未迁移的调用方与既有测试夹具。
+`--config` 是可选的，但推荐所有 harness 显式传入。旧 `doc/` 路径回退是**弃用兼容**
+（具体周期见框架 `UPGRADE.md`），仅用于尚未迁移的旧调用方与既有测试夹具；它不是新项目的
+默认布局。新项目应由 `init` 生成显式配置和 `memory/` + `logs/` 布局。
 
 ## 2. Schema
 
@@ -52,6 +50,26 @@
 | `memoryIndex` | string | 否 | `<memoryRoot>/INDEX.md` | 分类导航，阶段 A 不进入输入清单 |
 | `status` | string | 否 | `<memoryRoot>/STATUS.md` | 当前状态视图，阶段 A 不进入输入清单 |
 
+### `init` 默认布局
+
+未显式提供 `--config` 时，`init` 在仓库根创建 `project-memory.json`，默认路径为：
+
+| 项 | 默认值 |
+| --- | --- |
+| `memoryRoot` | `memory` |
+| `worklogRoot` | `logs` |
+| `worklogIndex` | `logs/INDEX.md` |
+| `formalIndexes` | `[]` |
+| `projectRules` | `memory/RULES.md` |
+| `candidateTemplate` | `memory/templates/daily-review.md` |
+| `aiPolicy` | `memory/AI_POLICY.md` |
+| `memoryIndex` | `memory/INDEX.md` |
+| `status` | `memory/STATUS.md` |
+
+`init` 同时在 `memoryRoot` 下创建 `pending/`、`staging/`、`reviewed/`、`templates/`、`.runtime/`。
+该布局是统一默认值，不是项目事实；项目方明确决定后可在配置里改用其他路径，角色卡与文档必须
+读取项目配置而非写死默认目录。
+
 `validate-config` 不要求上述文件都已存在（新项目可先建骨架再补内容）；`prepare` 会检查它
 实际需要的输入文件。
 
@@ -74,7 +92,6 @@ projectRules, candidateTemplate, formalIndexes[], worklogIndex,
 ```
 
 加上显式 `--include` 的额外来源（去重）。不打包完整仓库 diff，也不递归收集知识库。
-当前工程配置推导出的集合与改造前的硬编码集合完全相同，因此 v1 上下文包输出逐字节不变。
 `formatVersion=daily-review-v2` 时，`prepare` 额外解析当日日志的 `- 知识：<path>#anchor`
 指针与显式 `--target`，在展示区输出「目标快照（非证据）」（锚节内容 + 节哈希，不进清单）；
 `formalIndexes` 与 `worklogIndex` 仍列入清单并参与哈希对照，但展示区不嵌入其正文（只列一行说明）。
@@ -90,9 +107,7 @@ projectRules, candidateTemplate, formalIndexes[], worklogIndex,
 | `allowGitCommit` | `false` | bool |
 
 三个 `allow*` 默认关闭；需要扩大权限必须由项目策略显式允许。阶段 A 的 CLI **不执行**这些
-策略：它不改变审核主体、不写正式知识、不改固件、不提交 Git。当前工程配置为
-`ai_authorized` + `allowFormalKnowledgeUpdate: true`，只是记录 2026-12-09 已生效的既有授权，
-不扩大授权范围。精确状态转换与人工确认留痕属于方案 §12 待细化项。
+策略：它不改变审核主体、不写正式知识、不改固件、不提交 Git；配置只记录项目方决定，不扩大授权。
 `noLogBehavior=silent` 的框架语义只约束“当日无日志时不生成新候选”；`review.mode`
 与项目 `AI_REVIEW` 仍要求先审核已有的 active 候选（2026-12-17 起；v1 旧流程曾整次跳过）。
 `verify-package` 校验 `VERSION` 与 CLI 版本一致；配置的 `frameworkVersion` 必须在
@@ -102,17 +117,16 @@ projectRules, candidateTemplate, formalIndexes[], worklogIndex,
 
 `timezone`（非空字符串，默认 `UTC`）、`time`（`HH:MM` 24 小时制，默认 `21:00`）、
 `owner`（非空字符串，默认 `harness`）。框架不读取时钟、不创建任务；实际触发日期与时间由
-harness 适配器决定并显式传入 `--date`。当前工程记录的是仓库外 Codex 本地任务的既有约定，
-阶段 A 不修改该任务。
+项目方/harness 适配器决定并显式传入 `--date`。角色卡不假定时区、触发时间或自动任务存在。
 
 ## 6. 命令
 
 ```text
-python tool/project_memory/project_memory.py verify-package [--package-dir <framework-dir>]
-python tool/project_memory/project_memory.py init --repo-root <new-repo> --dry-run
-python tool/project_memory/project_memory.py init --repo-root <new-repo>
-python tool/project_memory/project_memory.py validate-config --repo-root . --config project-memory.json
-python tool/project_memory/project_memory.py prepare --repo-root . --config project-memory.json --date YYYY-MM-DD
+python <framework>/project_memory.py verify-package [--package-dir <framework-dir>]
+python <framework>/project_memory.py init --repo-root <new-repo> --dry-run
+python <framework>/project_memory.py init --repo-root <new-repo>
+python <framework>/project_memory.py validate-config --repo-root . --config project-memory.json
+python <framework>/project_memory.py prepare --repo-root . --config project-memory.json --date YYYY-MM-DD
 ```
 
 `validate-config` 输出补全默认值后的规范化 JSON（含 `configSource` 与 `legacyMode`）。
@@ -126,23 +140,19 @@ python tool/project_memory/project_memory.py prepare --repo-root . --config proj
 
 ## 7. 新项目最小接入
 
-1. 复制整个 `tool/project_memory/` 目录（离线、仅标准库），排除 `__pycache__/` 与 `*.pyc`。
-2. 运行 `verify-package` 确认完整包，再运行 `init --dry-run` 预览、`init` 生成配置模板与骨架。
-3. 按项目习惯编辑 `project-memory.json`（例如 `knowledge/memory`、`notes/logs`），补写项目规则与 AI 策略。
+1. 定位固定版本框架副本：缺省直接使用随 skill 的 `assets/framework/`；只有项目明确要求独立
+   vendored 副本时才整体复制到项目指定目录（下文 `<framework>`），排除 `__pycache__/` 与 `*.pyc`。
+2. 对 `<framework>` 运行 `verify-package` 确认完整包，再运行 `init --dry-run` 预览、`init` 生成配置模板与默认骨架。
+3. 默认使用 `memory/` + `logs/`；只有项目方明确选择其他路径时才编辑 `project-memory.json`，并补写规则与 AI 策略。
 4. 运行 `validate-config`；开发时按项目规则追加当日日志（`init` 不创建日志）。
 5. 由任一 harness 按 `USAGE.md` 跑 `prepare` → 候选 → `check` → `publish` →（审核）→ `archive` / `status`。
    `pending/` / `staging/` / `reviewed/` / `.runtime/` 全部落在项目自己的 `memoryRoot` 下。
 
-阶段 A 的验收基线：项目 A（当前 `doc/` 布局）与项目 B（完全不同布局）使用同一份框架副本，
+验收基线：使用默认 `memory/` + `logs/` 的项目与使用完全不同配置布局的项目共用同一份框架副本，
 仅改变配置即可跑通全流程；不同 harness 的合法候选由同一个 `check` 接受。
 
 ## 8. 未决事项
 
-对应 `doc/plans/2026-12-09-project-memory-portable-framework.md` §12。已初步落地：
-维护源暂取「当前工程 `tool/project_memory/` 就地演进」，发布版本以 `VERSION` +
-`MANIFEST.sha256` 标识；未知字段策略本阶段取严格拒绝。
-
-仍待定案：`reviewMode` 精确状态转换与人工确认留痕、`.runtime` 锁与并发、
-`--config` 兼容周期结束点、项目 RULES/模板字段向框架/项目双层规范的正式迁移、
-harness 读取项目配置如何避免 prompt 与文件规则漂移，以及是否拆出独立维护仓库。
-这些事项不因阶段 A / 完整包实施而视为已定案。
+发布版本以 `VERSION` + `MANIFEST.sha256` 标识，未知字段严格拒绝。仍待定案：`reviewMode`
+精确状态转换与人工确认留痕、`.runtime` 锁与并发、旧 `doc/` 回退兼容结束点、项目规则与
+模板的正式分层，以及 harness 读取项目配置如何避免 prompt 与文件规则漂移。

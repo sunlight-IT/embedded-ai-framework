@@ -1,11 +1,14 @@
 # project_memory：工程记忆系统通用工具
 
 仅使用 Python 3 标准库，不绑定任何 harness、不调用模型 API、不持有密钥、不修改固件。
-通用配置契约见 `docs/CONFIGURATION.md`；候选 v1 的字段、摘要与状态机由框架 CLI 与
-项目候选模板共同定义（历史设计背景见迁移来源工程的
-`doc/plans/2026-12-08-project-memory-system.md` §2.2 / §4，仅供参考）。
-项目规则、候选模板、AI 策略及全部路径由 `project-memory.json` 指向；
-框架不假定 `doc/`、工作日志目录或任何 harness 专属路径。
+通用配置契约见 `docs/CONFIGURATION.md`；候选字段、摘要与状态机由框架 CLI 与项目候选模板共同定义。
+项目规则、候选模板、AI 策略及全部路径由 `project-memory.json` 指向；框架不假定任何项目的
+`doc/`、`docs/`、工具目录或 harness 专属路径。
+
+**统一默认布局：** 新项目运行 `init` 时默认在仓库根写入 `project-memory.json`，并创建
+`memory/`（`memoryRoot`，含 `RULES.md`、`AI_POLICY.md`、`templates/daily-review.md`、
+`INDEX.md`、`STATUS.md`、`pending/`、`staging/`、`reviewed/`、`.runtime/`）与
+`logs/`（`worklogRoot`，含 `INDEX.md`）。`formalIndexes` 默认为空数组；实际路径一律以配置为准。
 
 ## 1. 职责边界
 
@@ -23,7 +26,8 @@
 | `verify-package` | 校验固定版本框架副本（`VERSION` + `MANIFEST.sha256`） | 不读写项目数据 |
 | `init` | 幂等生成项目配置模板与目录骨架（`--dry-run` 可预览） | 不覆盖已有文件、不写项目事实、不建定时任务 |
 
-本目录整体即**可复制到其他项目的固定版本框架副本**，发布文件以 `MANIFEST.sha256` 为准，
+本目录整体即**固定版本框架发布包**（项目可直接使用随 skill 的副本，只有明确需要时才整体
+vendor 到项目选定目录），发布文件以 `MANIFEST.sha256` 为准，
 完整包结构、复制清单与升级步骤见 `docs/PORTING.md` / `docs/UPGRADE.md`；AI 调用入口见 `docs/USAGE.md`。
 排除 `__pycache__/` 与 `*.pyc`。
 
@@ -34,33 +38,33 @@
 ## 2. 命令与参数
 
 ```text
-python tool/project_memory/project_memory.py verify-package [--package-dir <framework-dir>]
-python tool/project_memory/project_memory.py init --repo-root <path> --dry-run
-python tool/project_memory/project_memory.py init --repo-root <path>
+python <framework>/project_memory.py verify-package [--package-dir <framework-dir>]
+python <framework>/project_memory.py init --repo-root <path> --dry-run
+python <framework>/project_memory.py init --repo-root <path>
 
-python tool/project_memory/project_memory.py validate-config \
+python <framework>/project_memory.py validate-config \
     --repo-root <path> --config project-memory.json
 
-python tool/project_memory/project_memory.py prepare \
+python <framework>/project_memory.py prepare \
     --repo-root <path> --date YYYY-MM-DD [--include <repo-relative-path>]... \
     [--target <path>.md#<anchor>]... [--output <path>]
 
-python tool/project_memory/project_memory.py check \
+python <framework>/project_memory.py check \
     --repo-root <path> --context <context.md> <candidate.md>
 
-python tool/project_memory/project_memory.py publish \
+python <framework>/project_memory.py publish \
     --repo-root <path> --candidate <path> --context <path>
 
-python tool/project_memory/project_memory.py replace \
+python <framework>/project_memory.py replace \
     --repo-root <path> --candidate <staged.md> --context <staged.context.md>
 
-python tool/project_memory/project_memory.py reject \
+python <framework>/project_memory.py reject \
     --repo-root <path> --candidate <staged.md> --context <staged.context.md> \
     --reason <text> --confirmer <text> --confirm-time <text>
 
-python tool/project_memory/project_memory.py archive --repo-root <path>
-python tool/project_memory/project_memory.py recover --repo-root <path>
-python tool/project_memory/project_memory.py status  --repo-root <path>
+python <framework>/project_memory.py archive --repo-root <path>
+python <framework>/project_memory.py recover --repo-root <path>
+python <framework>/project_memory.py status  --repo-root <path>
 ```
 
 所有命令均可附加 `--config <path>`：相对路径按 `--repo-root` 解析，配置文件须在仓库根之内；
@@ -77,13 +81,14 @@ python tool/project_memory/project_memory.py status  --repo-root <path>
   `prepare` 的 `--include` 与清单内来源文件同样经过该检查。
 - `prepare` 默认输入集由配置推导：`projectRules`、`candidateTemplate`、`formalIndexes[]`、
   `worklogIndex`、`<worklogRoot>/YYYY-MM-DD.md`；所有输入（含 `--include`）统一按仓库相对路径
-  UTF-8 字节升序排列。当前工程配置的推导结果与原硬编码集合相同，上下文包输出逐字节不变。
+  UTF-8 字节升序排列；输入完全由配置推导，不依赖某个工程的固定文档目录。
   当日日志不存在时以退出码 2 报「无日志」，不生成上下文。
 - `formatVersion=daily-review-v2` 时：`prepare` 另解析当日日志的 `- 知识：<path>#anchor`
   指针（及显式 `--target`），在展示区输出「目标快照（非证据）」（锚节内容 + 节哈希，不进清单）；
   `formalIndexes` 与 `worklogIndex` 只在清单列路径+哈希，正文不嵌入（仍参与来源哈希对照）；
   上下文清单行 `format-version=` 与候选 `格式版本` 须一致（v1/v2 均可被 `check` 读取）。
-- `init` 只创建不存在的文件/目录，可重复运行；`--dry-run` 输出计划且不写任何字节。
+- `init` 默认创建 `memory/` + `logs/` 布局（见开头）并只创建不存在的文件/目录，可重复运行；
+  `--dry-run` 输出计划且不写任何字节。
   不创建当日日志、候选或项目事实，不改已有规则/归档，并把 `<memoryRoot>/.runtime/` 追加到项目 `.gitignore`。
   配置中的 `frameworkVersion`（可选）必须落在 `VERSION` 的兼容范围内。
 - `verify-package` 校验 `VERSION` 与 CLI 版本一致、MANIFEST 每行哈希匹配、无未登记发布文件；
@@ -181,7 +186,7 @@ format-version=daily-review-v2
 ## 7. 测试
 
 ```text
-python -m unittest discover -s tool/project_memory/tests
+python -m unittest discover -s <framework>/tests
 ```
 
 测试使用临时仓库夹具（含空格路径与 Unicode），不读写用户现有 `pending/` 或工作日志，不访问网络。

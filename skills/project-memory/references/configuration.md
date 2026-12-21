@@ -22,6 +22,12 @@
 `init` 会生成等价模板（含默认 `review` / `schedule`）。所有路径必须是仓库相对 POSIX 路径；
 框架拒绝绝对路径、盘符、UNC、`..` 段与符号链接越界。
 
+统一默认布局（`init` 实际创建，路径相对仓库根）：`memoryRoot=memory`、`worklogRoot=logs`、
+`worklogIndex=logs/INDEX.md`、`formalIndexes=[]`；可选文件默认落在
+`memory/RULES.md`、`memory/templates/daily-review.md`、`memory/AI_POLICY.md`、
+`memory/INDEX.md`、`memory/STATUS.md`。角色卡与 lead 从 `project-memory.json` 读取这些路径，
+不把任何特定工程的 `doc/`、`docs/` 或工具目录当作默认。只有项目方明确决定时才修改配置布局。
+
 `paths` 可选项及默认值：`projectRules` = `<memoryRoot>/RULES.md`、
 `candidateTemplate` = `<memoryRoot>/templates/daily-review.md`、
 `aiPolicy` = `<memoryRoot>/AI_POLICY.md`、`memoryIndex` = `<memoryRoot>/INDEX.md`、

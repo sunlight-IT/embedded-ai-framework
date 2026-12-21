@@ -59,6 +59,7 @@ git submodule update --init --recursive
 2. 阅读 `.agents/agents/README.md`，由 lead 按任务需要派发角色；需要哪个角色就读对应角色卡。
 3. 角色按角色卡的“必须加载的 skill”说明，使用 `skill` 工具加载对应能力 skill，并按该 skill 的说明工作。
 4. 如果目标工程需要工程记忆系统，按 `.agents/skills/project-memory/SKILL.md` 初始化记忆目录、配置与规则。
+   `project-memory init` 的统一默认布局是根 `project-memory.json` + `memory/` + `logs/`；实际路径只读该项目配置，角色卡不假定 `doc/`、`docs/` 或固定工具目录。
 5. 目标工程自己的构建定义、源码目录、文档索引和配置文件由对应 skill 按该工程实际情况创建；本框架仓库不预置这些内容。
 
 ## 更新

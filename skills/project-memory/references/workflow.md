@@ -1,24 +1,25 @@
 # 新工程记忆系统搭建流程（详细版）
 
-本文件是 `SKILL.md` 主流程的详细执行规范。占位符：`<framework>` = 目标工程内框架副本目录
-（通常为 `<repo>/tool/project_memory/`），`<repo>` = 目标仓库根，`<skill>` = 本 skill 目录。
+本文件是 `SKILL.md` 主流程的详细执行规范。占位符：`<framework>` = 项目使用的固定版本框架副本目录
+（缺省为 `<skill>/assets/framework/`；若项目明确 vendor，则为项目选定目录），`<repo>` = 目标仓库根，
+`<skill>` = 本 skill 目录。
 
 ## 前置条件
 
 - 确认 Python 3 可用（框架仅依赖标准库）。
 - 确认 `<repo>` 的绝对路径；路径不明确时先询问，不猜测。
-- 确认目标工程是否已有 `project-memory.json` 或 `doc/memory/`、`tool/project_memory/`；
+- 确认目标工程是否已有 `project-memory.json` 或配置指向的数据目录，以及是否已 vendor 框架副本；
   已有则按「只创建不覆盖」原则处理，绝不覆盖项目数据。
 - 确认本 skill 的 `assets/framework/` 是完整发布包（第 2 步校验）。
 
-## 步骤 1 — 复制框架副本
+## 步骤 1 — 定位框架副本
 
-把 `<skill>/assets/framework/` 完整复制到 `<repo>/tool/project_memory/`，排除
-`__pycache__/`、`*.pyc`、临时文件。
+缺省直接使用 `<skill>/assets/framework/`，无需复制到固定工程目录。只有项目/lead 明确要求
+独立 vendored 副本时，才把该目录整体复制到项目选定位置作为 `<framework>`，排除
+`__pycache__/`、`*.pyc`、临时文件；不得把任何固定工具目录当作所有工程的默认布局。
 
-禁止复制：当前工程或任何工程已有的 `project-memory.json`、`doc/` 下的日志/候选/归档/专题、
-`.workbuddy/memory/`、定时任务配置、`tool/memory/`。
-`tool/memory/` 是 ELF/DWARF/MAP + OpenOCD/pyOCD 的固件目标内存读取工具，与记忆系统无关。
+禁止复制：当前工程或任何工程已有的 `project-memory.json`、配置指向的日志/候选/归档/专题、
+本机 harness 记忆、定时任务配置、项目自有的固件调试或目标内存读取工具。
 
 ## 步骤 2 — 校验完整包
 
@@ -42,14 +43,16 @@ python <framework>/project_memory.py init --repo-root <repo> --dry-run
 python <framework>/project_memory.py init --repo-root <repo>
 ```
 
-`init` 幂等、只创建不覆盖；生成中立 `memory/` + `logs/` 配置模板、规则/策略/索引/状态占位文件、
-`pending/` `staging/` `reviewed/` `.runtime/` 空目录，并追加 `<memoryRoot>/.runtime/` 到 `.gitignore`。
+`init` 幂等、只创建不覆盖；默认生成根 `project-memory.json`，`memoryRoot=memory`、`worklogRoot=logs`、
+`worklogIndex=logs/INDEX.md`、`formalIndexes=[]`，以及 `memory/` 下的规则/策略/模板/索引/状态占位文件与
+`pending/` `staging/` `reviewed/` `.runtime/` 空目录，并追加 `memory/.runtime/` 到 `.gitignore`。
 它不创建当日工作日志、候选、项目事实，也不创建定时任务。
 
-## 步骤 5 — 按项目习惯调整配置与规则
+## 步骤 5 — 补写规则与策略
 
-编辑 `<repo>/project-memory.json`（字段见 `configuration.md`），补写 `projectRules` 与 `aiPolicy`。
-目录布局可自由改成 `knowledge/memory`、`notes/logs` 等，无需改框架源码。
+先按统一默认 `memory/` + `logs/` 使用；只有项目方明确选择其他布局时，才编辑 `<repo>/project-memory.json`
+（字段见 `configuration.md`）并同步所有读取该配置的角色/文档引用，无需改框架源码。
+补写配置指向的 `projectRules` 与 `aiPolicy`。
 
 ## 步骤 6 — 把写日志规则写入目标工程规则文件
 
@@ -97,4 +100,4 @@ python <framework>/project_memory.py status --repo-root <repo>
 - `init` 第二次运行 `create: []`，已有规则/归档字节不变。
 - `prepare → check → publish → archive → status` 全通，`status` 为 `active=null`、`journals=[]`。
 - 目标工程当天日志有 substantial 任务条目，且 `worklogIndex` 与 `formalIndexes` 与之对应。
-- `.gitignore` 含 `<memoryRoot>/.runtime/`；`.runtime/` 未入库。
+- `.gitignore` 含配置的 `<memoryRoot>/.runtime/`；`.runtime/` 未入库。

@@ -3,7 +3,7 @@ name: project-memory
 description: 在任意工程中搭建可跨项目、跨 harness 复用的工程记忆系统。自带固定版本框架发布快照，按统一流程复制框架、校验完整性、幂等初始化项目配置与目录骨架、补写项目规则与日志约束，并跑通首轮整理验证。当用户要求给新工程接入记忆系统、搭建工程记忆框架、移植记忆系统、初始化 project-memory.json，或需要让 AI 按规范记录工作日志时，应使用本 skill。不修改固件，不提交 Git，不创建定时任务。
 description_en: Bootstrap a portable project-memory system in any repository from a bundled fixed-version framework snapshot, with package verification, idempotent init, project rules and work-log guardrails. Use when onboarding a new or different project to the memory system.
 allowed-tools: Read, Glob, Grep, Bash, Edit, Write, AskUserQuestion
-version: "1.1.1"
+version: "1.1.2"
 agent_created: true
 ---
 
@@ -12,15 +12,15 @@ agent_created: true
 ## 目的
 
 把工程记忆系统的接入流程固化为可重复执行的规范，使 AI 在新工程或任意不同工程中
-按同一方式搭建：复制固定版本框架副本 → 校验 → 幂等初始化 → 补项目规则与日志约束 → 验证。
+按同一方式搭建：定位固定版本框架副本（必要时显式 vendor）→ 校验 → 幂等初始化 → 补项目规则与日志约束 → 验证。
 框架本体（CLI、契约、模板、测试）随 `assets/framework/` 分发；本 skill 只承载流程与护栏，
 不承载任何项目的知识、日志、候选或归档。
 
 ## 独立性边界
 
 - 目标工程只需 Python 3 标准库；定时任务不属于框架依赖，不随包创建。
-- 框架代码与文档的唯一维护源是来源工程的 `tool/project_memory/`；
-  `assets/framework/` 只是生成式安装快照，不是第二个维护源。
+- `assets/framework/` 是本 skill 发布的固定版本框架包，包含 CLI、通用契约、模板与测试；
+  项目直接使用随 skill 的副本，或由项目明确 vendor 到选定目录，不假定固定的工具目录。
 
 ## 何时使用
 
@@ -42,34 +42,34 @@ agent_created: true
 | --- | --- |
 | 完整 8 步流程、命令、退出码、失败处理、验收清单 | `references/workflow.md` |
 | 配置模板、项目方四项决策、目标工程 AGENTS.md 日志规则模板 | `references/configuration.md` |
-| 安装位置、与 embedded-tool 的独立性、维护源同步、版本护栏 | `references/installation.md` |
-| 框架发布快照（安装源，不加载到上下文） | `assets/framework/` |
-| 从维护源重建/校验快照 | `scripts/sync_framework.py` |
+| 安装位置、与 embedded-tool 的独立性、发布包同步、版本护栏 | `references/installation.md` |
+| 固定版本框架发布包（运行源，不加载到上下文） | `assets/framework/` |
+| 从显式上游重建/校验发布包 | `scripts/sync_framework.py` |
 | CHANGELOG 与 manifest 校验 | `scripts/check_skill_log.py` |
-| 框架自身的命令、格式、审核、移植、升级契约 | 安装后目标工程 `tool/project_memory/README.md` 与 `docs/` |
+| 框架自身的命令、格式、审核、移植、升级契约 | `<framework>/README.md` 与 `<framework>/docs/` |
 
 ## 主流程
 
 执行前先阅读 `references/workflow.md`，再按序执行：
 
 1. 确认目标仓库根与 Python 3；检查是否已有配置或记忆目录，已有则只创建不覆盖。
-2. 把 `assets/framework/` 复制到目标工程 `tool/project_memory/`，排除缓存与临时文件。
-3. 运行框架 `verify-package`，确认 `ok: true` 与 14 个发布文件。
+2. 定位所用框架副本：缺省直接使用 `<skill>/assets/framework/`；只有项目明确要求独立 vendored 副本时，才整体复制到项目指定目录（下文 `<framework>`），并排除缓存与临时文件。
+3. 对 `<framework>` 运行 `verify-package`，确认 `ok: true` 与 14 个发布文件。
 4. 运行 `init --dry-run` 审阅计划，再运行 `init`；只创建不覆盖，不写项目事实。
-5. 按项目习惯调整 `project-memory.json`，补写 `projectRules` 与 `aiPolicy`。
+5. 默认布局为根 `project-memory.json` + `memory/` + `logs/`；仅按项目方明确决定调整 `project-memory.json`，补写 `projectRules` 与 `aiPolicy`。
 6. **把 substantial 任务写日志与双索引同步规则写入目标工程 `AGENTS.md`**（模板见
    `references/configuration.md`）。缺少此步，目标工程 AI 不会记录，系统空转。
-7. 运行 `validate-config` 与 `status`；由 AI 按框架 `docs/USAGE.md` 跑通首轮整理
+7. 运行 `validate-config` 与 `status`；由 AI 按 `<framework>/docs/USAGE.md` 跑通首轮整理
    （`prepare` → 候选 → `check` → `publish` → 证据复核 → `archive` → `status`）。
 8. 报告创建/跳过清单、命令退出码、`status` 结果与仍需项目方决定的四件事。
 
 ## 硬性护栏
 
-- 不复制已有 `project-memory.json`、`doc/` 下的日志/候选/归档/专题、本机 harness 记忆、
-  定时任务配置、`tool/memory/`。
+- 不复制已有 `project-memory.json`、项目配置指向的日志/候选/归档/专题、本机 harness 记忆、
+  定时任务配置、项目自有的固件调试或目标内存读取工具。
 - 不覆盖已有文件、不跳过 `--dry-run`、不手工移动事务文件、不改候选摘要绕过校验。
 - 不修改固件、不执行 Git commit/push、不调用外部模型 API、不自动建定时任务。
-- 不把流程正文复制进 prompt：引用框架 `USAGE.md` / `PORTING.md` / `SPEC.md` /
+- 不把流程正文复制进 prompt：引用 `<framework>` 的 `USAGE.md` / `PORTING.md` / `SPEC.md` /
   `AI_REVIEW.md` / `CONFIGURATION.md`，避免与文件规则漂移。
 - 不把 harness 会话状态、机器绝对路径或 secret 写入候选或上下文包。
 

@@ -73,4 +73,5 @@
 ## 6. 新项目怎么开始
 
 `init` 会生成配置模板与目录骨架（幂等、只创建不覆盖、支持 `--dry-run`），完整步骤见 `docs/PORTING.md`。
+默认布局是仓库根 `project-memory.json` + `memory/` + `logs/`（`memoryRoot`/`worklogRoot` 可在配置中覆盖）。
 `init` 不会创建当日工作日志、候选或任何项目事实；日志仍由开发过程按项目规则追加。
