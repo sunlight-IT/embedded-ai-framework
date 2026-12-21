@@ -22,7 +22,7 @@
   - `tests/test_daily_review_v2.py`：新增 v2 prepare/check 用例（目标快照、注册表、幂等标记、重复关系、目标入清单拒绝、prepare 瘦身）；另更新 `test_package.py` 的版本/模板期望与 `test_portable_config.py` 的 formatVersion 用例。
 - Verified: `python tool/project_memory/project_memory.py verify-package --package-dir tool/project_memory` ok（frameworkVersion 1.1.0，14 文件）；`python -m unittest discover -s tool/project_memory/tests` 94 项通过（2 skipped）；`sync_framework.py --source tool/project_memory --sync` 14/14 文件一致且快照 verify-package ok；`check_skill_log.py` 校验通过。
 - Open: 来源工程的项目级 v2 切换与 8 篇知识文档迁移已按同日工作日志实施；首次真实 v2 候选的端到端验证由 2026-12-17 之后的每日任务完成；skill zip 分发打包校验待发布时执行。
-- manifest: `3fcdb080a693afc3`
+- manifest: `9b18d575b74eaff4`
 
 ## v1.0.0 — 2026-12-10 — 独立创建跨工程记忆系统搭建 skill
 

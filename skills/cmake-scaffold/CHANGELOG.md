@@ -11,9 +11,9 @@
   - 新增 `scripts/cmake_bootstrap.py`（与工作台 `tools/cmake_bootstrap.py` 同源）：`detect` / `plan` / `apply`，含 `planId`/输入哈希校验、受保护路径、回滚与 fail-closed CMake 解析。
   - 同步 `scripts/cmake_source.py` 到工作台权威版本：`sourceRoots` 列表、`includeVisibility`、旧单数 `sourceRoot` 兼容读取；旧 minimal 清单用当前渲染器重生成，统一 `_CMAKE_PROJECT_ROOT`。
   - `SKILL.md`、`references/workflow.md` 更新 S1/S2/CubeMX 流程、S2 源清单所有权切换、已有文件权威/覆盖规则、工作台配置配对规则、构建验证交 `toolchain`、首版不支持 Keil/EIDE/Makefile；`SKILL.md` 版本升到 `0.3.0`。
-- Verified: `scripts/check_skill_log.py` 校验通过（15 files，manifest `4a9b2c7ddb073d65`）；工作台 `pytest -q` 74 passed（含新增 `tests/test_cmake_bootstrap.py`）。
+- Verified: `scripts/check_skill_log.py` 校验通过（15 files，manifest `a228466289d733c6`）；工作台 `pytest -q` 74 passed（含新增 `tests/test_cmake_bootstrap.py`）。
 - Open: 工作台/主工程改动未提交 Git；S1 仅支持模板兼容 Cortex-M7/arm-none-eabi/hard-float 配置，其他 MCU 后续扩展。
-- manifest: `4a9b2c7ddb073d65`
+- manifest: `a228466289d733c6`
 
 ## v0.2.2 — 2026-12-17 — sourceRoot 支持工程根目录
 

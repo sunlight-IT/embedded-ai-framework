@@ -65,7 +65,7 @@
 - Open: 根 `.clangd` 现由独立 `clangd setup` 能力维护；若再次改变工程布局，须同步
   `.embedded-tool/project.json` 的 `clangd.clangdFile` / `paths.buildDir` 后重新渲染。
   工程侧 `tool/` 的独立工具副本靠 `sync_tools.py` 显式同步，不自动采纳。
-- manifest: `57cb096c18b0afec`
+- manifest: `cf3c39a4fee61a8c`
 
 ## v2.5.0 — 2026-12-07 — 剥离遥测解码（tlm），skill 只保留构建 / 烧录 / 验证 / RTT / 内存读取
 
