@@ -12,6 +12,16 @@
 - **工程侧不设 skill 日志**：接入新工程、生成配置、覆盖工具目录等事实留在目标工程
   自身的配置说明与工作日志中，不写进本文件，也不写进来源工程 `doc/worklog/`。
 
+## v1.1.1 — 2026-12-21 — 修复框架快照的 LF 内容摘要
+
+- Goal: 修复新工程按 README 拉取后 `verify-package` 失败（exit 4）的问题：v1.1.0 快照的 `MANIFEST.sha256` 中有 8 个条目仍是规范化前的摘要，与仓库按 `.gitattributes` 检出的 LF 内容不一致。
+- Changed:
+  - `assets/framework/MANIFEST.sha256`：按 LF 规范化后的 6 个 `docs/` 文件、2 个测试与其余 14 个发布文件重新生成摘要并同步快照；快照内容与维护源逐字节一致，版本仍为 framework 1.1.0。
+  - `SKILL.md`、`references/workflow.md`、`references/installation.md`：发布文件数由过时的 13 更正为 14，版本升至 1.1.1。
+- Verified: 将维护源按 LF 规范化后运行 `sync_framework.py --sync` 返回 `diff.ok=true`（15/15 文件含清单）、快照 `verify-package` 返回 `ok=true`（14 个发布文件，frameworkVersion 1.1.0）；`check_skill_log.py` 校验通过。
+- Open: 来源工程的本地 CRLF 检出仍应自行按 LF 规范化；该修复仅重建快照内部清单，不改运行时代码、规则或项目数据。
+- manifest: `d589d38a3000e66f`
+
 ## v1.1.0 — 2026-12-17 — daily-review-v2（主题常驻 + 补丁归纳）与无日志语义
 
 - Goal: 把候选从“摘要+二次改写”升级为“补丁式”：正式知识只在审核 `accepted` 时按正文块幂等写入目标锚节（`path#anchor`）；新增 v2 机械校验（目标在主题注册表登记、目标锚节存在、目标快照 sha256、`<!-- mem:ID -->` 幂等标记、重复无正文、目标文档不作证据来源）；保留 v1 旧归档只读兼容；明确 `noLogBehavior=silent` 只约束不生成新候选，已有 active 仍须审核。

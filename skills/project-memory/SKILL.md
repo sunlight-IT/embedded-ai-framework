@@ -3,7 +3,7 @@ name: project-memory
 description: 在任意工程中搭建可跨项目、跨 harness 复用的工程记忆系统。自带固定版本框架发布快照，按统一流程复制框架、校验完整性、幂等初始化项目配置与目录骨架、补写项目规则与日志约束，并跑通首轮整理验证。当用户要求给新工程接入记忆系统、搭建工程记忆框架、移植记忆系统、初始化 project-memory.json，或需要让 AI 按规范记录工作日志时，应使用本 skill。不修改固件，不提交 Git，不创建定时任务。
 description_en: Bootstrap a portable project-memory system in any repository from a bundled fixed-version framework snapshot, with package verification, idempotent init, project rules and work-log guardrails. Use when onboarding a new or different project to the memory system.
 allowed-tools: Read, Glob, Grep, Bash, Edit, Write, AskUserQuestion
-version: "1.1.0"
+version: "1.1.1"
 agent_created: true
 ---
 
@@ -54,7 +54,7 @@ agent_created: true
 
 1. 确认目标仓库根与 Python 3；检查是否已有配置或记忆目录，已有则只创建不覆盖。
 2. 把 `assets/framework/` 复制到目标工程 `tool/project_memory/`，排除缓存与临时文件。
-3. 运行框架 `verify-package`，确认 `ok: true` 与 13 个发布文件。
+3. 运行框架 `verify-package`，确认 `ok: true` 与 14 个发布文件。
 4. 运行 `init --dry-run` 审阅计划，再运行 `init`；只创建不覆盖，不写项目事实。
 5. 按项目习惯调整 `project-memory.json`，补写 `projectRules` 与 `aiPolicy`。
 6. **把 substantial 任务写日志与双索引同步规则写入目标工程 `AGENTS.md`**（模板见

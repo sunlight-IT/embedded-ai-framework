@@ -26,7 +26,7 @@
 python <framework>/project_memory.py verify-package --package-dir <framework>
 ```
 
-期望退出码 0、输出 `ok: true` 与 `files: 13`。非 0 时停止，不继续安装。
+期望退出码 0、输出 `ok: true` 与 `files: 14`。非 0 时停止，不继续安装。
 
 ## 步骤 3 — 预览初始化计划
 

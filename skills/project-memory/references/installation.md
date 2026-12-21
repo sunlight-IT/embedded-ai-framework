@@ -59,4 +59,4 @@ manifest 是除 `CHANGELOG.md` 外全部 skill 文件的内容摘要；改了文
 4. 提升 skill 版本、写 CHANGELOG、重新打包。
 
 不要把项目事实、候选、归档、运行状态或 harness 配置放进 `assets/framework/`；
-该目录只含 `MANIFEST.sha256` 列出的 13 个发布文件。
+该目录只含 `MANIFEST.sha256` 列出的 14 个发布文件。
