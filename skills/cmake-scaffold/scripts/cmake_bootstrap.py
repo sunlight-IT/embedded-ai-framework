@@ -13,7 +13,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -61,6 +61,7 @@ DEFAULT_S1_TARGET = "app"
 DEFAULT_S1_MANIFEST = "obj/workbench_sources.cmake"
 CUBEMX_MANIFEST = "obj/cmake/Usr/workbench_sources.cmake"
 FLAT_CUBEMX_MANIFEST = "cmake/workbench_sources.cmake"
+DEFAULT_FLAT_LIBC = "newlib-nano"
 CUBEMX_EXCLUDES = [
     "source/core",
     "source/stm_hal_ll",
@@ -123,6 +124,7 @@ class Options:
     libc: str | None = None
     layout: str | None = None
     defines: list[str] = field(default_factory=list)
+    modules_confirmed: bool = False
 
 
 def _clean_rel(value: str, *, allow_dot: bool = False) -> str:
@@ -790,6 +792,7 @@ def options_from_plan(plan: dict[str, Any]) -> Options:
         libc=raw.get("libc"),
         layout=raw.get("layout"),
         defines=list(raw.get("defines", [])),
+        modules_confirmed=bool(raw.get("modules_confirmed", False)),
     )
 
 
@@ -1118,21 +1121,33 @@ def _append_flat_generated(
 
 
 def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
+    if not options.libc:
+        options = replace(options, libc=DEFAULT_FLAT_LIBC)
     plan = _base_plan(root, options)
     plan["state"] = "no_cmake"
     plan["mode"] = "flat-cubemx"
+    plan["libc"] = options.libc
+    plan["modulesConfirmed"] = bool(options.modules_confirmed)
     missing: list[str] = []
     if not options.target:
         missing.append("target")
-    for key in ("mcu", "cpu", "fpu", "float_abi", "libc", "toolchain_file", "startup", "linker_script"):
+    for key in ("mcu", "cpu", "fpu", "float_abi", "toolchain_file", "startup", "linker_script"):
         if not getattr(options, key):
             missing.append(key.replace("_", "-"))
     if not options.source_roots:
         missing.append("source-root")
+    if not options.modules_confirmed:
+        missing.append("modules-confirmation")
     plan["missingInputs"] = missing
     if missing:
         plan["status"] = "needs_input"
-        plan["message"] = "missing required flat-cubemx adaptation inputs"
+        if "modules-confirmation" in missing:
+            plan["message"] = (
+                "modules to compile must be confirmed by the user; review the candidate "
+                "modules/source roots with the user, then pass --confirm-modules"
+            )
+        else:
+            plan["message"] = "missing required flat-cubemx adaptation inputs"
         return _finalize_plan(root, plan)
     target = options.target or ""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.+-]*", target):
@@ -1799,6 +1814,7 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--libc")
             p.add_argument("--layout")
             p.add_argument("--define", action="append", default=[], dest="defines")
+            p.add_argument("--confirm-modules", action="store_true", dest="modules_confirmed")
         if name == "apply":
             p.add_argument("--plan", required=True)
     return parser
@@ -1820,6 +1836,7 @@ def _options_from_args(args: argparse.Namespace) -> Options:
         libc=getattr(args, "libc", None),
         layout=getattr(args, "layout", None),
         defines=list(getattr(args, "defines", []) or []),
+        modules_confirmed=bool(getattr(args, "modules_confirmed", False)),
     )
 
 

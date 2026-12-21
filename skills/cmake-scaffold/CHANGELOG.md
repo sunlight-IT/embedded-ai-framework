@@ -4,6 +4,22 @@
 每次修改 `SKILL.md`、`references/`、`scripts/` 或 `assets/` 时，在顶部新增版本条目，
 并用 `scripts/check_skill_log.py --show` 更新 manifest。
 
+## v0.4.1 — 2026-12-21 — 新工程编入模块须用户确认；flat 适配默认 newlib-nano
+
+- Goal: 固化新工程复用框架时的两条交互契约：编入固件的模块必须先向用户列出候选并获得确认；真实工程适配默认使用 `newlib-nano`。
+- Changed:
+  - 权威 `tools/cmake_bootstrap.py`：`Options` 新增 `modules_confirmed`（默认 `False`），序列化/`options_from_plan` 往返保留；CLI `plan` 新增 `--confirm-modules`。`_plan_flat_cubemx` 在用户未确认时返回 `needs_input`、`missingInputs` 含 `modules-confirmation`、`actions=[]`、零写入，并提示先向用户确认候选模块；确认后才允许继续。该门禁仅证明确认已发生，不代替调用者按确认范围显式给出源根、排除项、宏与 include。
+  - 权威 `tools/cmake_bootstrap.py`：`flat-cubemx` 省略 `--libc` 时以 `newlib-nano` 为默认值（`DEFAULT_FLAT_LIBC`），计划记录生效的 `libc` 与 `modulesConfirmed`，工具链仍为 `--specs=nano.specs` 且无 `-nostdlib`；显式其它 libc 继续 `out_of_scope`。S1 minimal 裸骨架仍按原模板显式输入 libc，不把 nano 默认套入未支持 nano/启动/syscall 的 S1 路径。
+  - `scripts/cmake_bootstrap.py`：与权威工作台逐字节同步（SHA-256 `7f7cb8132cb59913b95a288f0be4cadac056c7755a7ae2b09f91b6283fbdecb3`）。
+  - `SKILL.md`（v0.4.1）、`references/workflow.md` §4.1/§6/检查清单：补充候选模块盘点、用户确认与 `--confirm-modules` 的先后条件、`modules-confirmation` 失败语义、`libc` 省略默认 nano，以及已确认模块对应输入仍需显式提供。
+  - `agents/cmake-builder.md`、`agents/README.md`、根 `README.md`：新工程接入先盘点并请用户确认编入模块；未经确认不生成/`apply`；真实工程适配默认 `newlib-nano`。
+  - 测试：权威 `tests/test_cmake_bootstrap.py` 新增 2 项（未确认模块 → `needs_input` 零写入；省略 `--libc` → 生效 `newlib-nano` 且工具链为 nano）并更新 `FLAT_ARGS`；`tests/test_packaged_scaffold.py` 传 `--confirm-modules` 并省略 `--libc`，同时验证打包副本默认路径。
+- Verified:
+  - 红：权威 flat 用例在实现前因 `unrecognized arguments: --confirm-modules` 失败（6 项）；打包副本 1 项同样报未识别参数。
+  - 绿：工作台 `.venv\Scripts\python.exe -B -m pytest -q tests/test_cmake_bootstrap.py tests/test_cmake_source_tool.py` → **30 passed**；打包 skill `python -B -X utf8 -m unittest discover -s skills/cmake-scaffold/tests -p test_*.py` → **6 passed**；权威与 skill 副本 SHA-256 一致。
+- Open: 模块确认是交互门禁，不自动识别或决定模块边界；用户未回答前须停在候选清单。当前 `work_task` 不重跑构建、不修改既有 CMake/源清单；`S1` 裸骨架的 `none` 与 `flat-cubemx` 的真实工程 nano 默认仍区分报告。
+- manifest: `89eb5228e5da84d2`
+
 ## v0.4.0 — 2026-12-21 — 新增显式平铺工程 `flat-cubemx` 适配（newlib-nano / 根级产物契约）
 
 - Goal: 为已有平铺源码、真实启动/链接脚本且不采用 CubeMX 生成 CMake 的 STM32H743 工程提供可审计的首次适配路径：显式接收源根/exclude/include/宏/target，根级生成 CMake 与预设，不修改业务源码、启动文件或链接脚本。

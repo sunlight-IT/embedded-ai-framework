@@ -30,6 +30,8 @@ skills 保持独立：角色卡不放进 `.agents/skills/`，任何 agent 仍可
 5. `toolchain`：在所需写入完成并验收后执行 build；需要时再按项目授权执行 flash / verify / rtt / memory 等能力。
 6. lead 验收，按项目配置的工作日志与索引规则记录，再按项目策略安排记忆整理或收尾。
 
+新工程接入构建层时，`cmake-builder` 必须先只读盘点候选模块并请 lead 向用户确认哪些模块编入；未确认不得生成或 `apply` 构建文件。真实工程适配统一默认 `newlib-nano`；不能把某工程的模块清单当默认带入其他项目。
+
 纯工具链任务（只构建、采集日志、读内存等）可直接派 `toolchain`。
 
 ## project-memory 的调用时机

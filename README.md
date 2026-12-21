@@ -62,6 +62,8 @@ git submodule update --init --recursive
    `project-memory init` 的统一默认布局是根 `project-memory.json` + `memory/` + `logs/`；实际路径只读该项目配置，角色卡不假定 `doc/`、`docs/` 或固定工具目录。
 5. 目标工程自己的构建定义、源码目录、文档索引和配置文件由对应 skill 按该工程实际情况创建；本框架仓库不预置这些内容。
 
+新工程接入 CMake 构建层时，`cmake-builder` 先只读盘点候选模块并让用户确认参与编入的模块；未经确认不生成构建文件。真实工程适配默认使用 `newlib-nano`（`cmake-scaffold` 的 `flat-cubemx` 在省略 `--libc` 时默认生效，生成 `--specs=nano.specs` 且不使用 `-nostdlib`）；用户明确选择其他 libc 超出当前路径范围时报告 `out_of_scope`，不静默替换。
+
 ## 更新
 
 在目标工程中更新到框架的较新提交：

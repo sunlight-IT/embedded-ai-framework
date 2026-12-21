@@ -203,6 +203,7 @@ class PackagedScaffoldTests(unittest.TestCase):
         (project / "linker.ld").write_text("ENTRY(Reset_Handler)\n", encoding="utf-8")
         args = [
             "--layout", "flat-cubemx",
+            "--confirm-modules",
             "--target", "STM32H743",
             "--source-root", "Core/Src",
             "--source-root", "Usr",
@@ -214,7 +215,6 @@ class PackagedScaffoldTests(unittest.TestCase):
             "--cpu", "cortex-m7",
             "--fpu", "fpv5-d16",
             "--float-abi", "hard",
-            "--libc", "newlib-nano",
             "--toolchain-file", "cmake/arm-none-eabi.cmake",
             "--startup", "startup.s",
             "--linker-script", "linker.ld",
