@@ -61,8 +61,9 @@ git submodule update --init --recursive
 4. 如果目标工程需要工程记忆系统，按 `.agents/skills/project-memory/SKILL.md` 初始化记忆目录、配置与规则。
    `project-memory init` 的统一默认布局是根 `project-memory.json` + `memory/` + `logs/`；实际路径只读该项目配置，角色卡不假定 `doc/`、`docs/` 或固定工具目录。
 5. 目标工程自己的构建定义、源码目录、文档索引和配置文件由对应 skill 按该工程实际情况创建；本框架仓库不预置这些内容。
+6. 初始化中凡需项目方/用户决定的事项（至少包括构建层接入路线与参数、参与编入的模块范围），由 lead 按 `.agents/agents/README.md` 的「初始化确认提问（lead → 用户）」发起结构化选项提问；未获用户明确选择前保持 `needs_input` 与零写入。
 
-新工程接入 CMake 构建层时，`cmake-builder` 先只读盘点候选模块并让用户确认参与编入的模块；未经确认不生成构建文件。真实工程适配默认使用 `newlib-nano`（`cmake-scaffold` 的 `flat-cubemx` 在省略 `--libc` 时默认生效，生成 `--specs=nano.specs` 且不使用 `-nostdlib`）；用户明确选择其他 libc 超出当前路径范围时报告 `out_of_scope`，不静默替换。
+新工程接入 CMake 构建层时，`cmake-builder` 先只读盘点候选模块，并按 `.agents/agents/README.md` 的「初始化确认提问（lead → 用户）」准备建议材料；由 lead 发起结构化选择，取得用户对参数与编入模块的明确确认后才生成构建文件。未经确认不生成构建文件。真实工程适配默认使用 `newlib-nano`（`cmake-scaffold` 的 `flat-cubemx` 在省略 `--libc` 时默认生效，生成 `--specs=nano.specs` 且不使用 `-nostdlib`）；用户明确选择其他 libc 超出当前路径范围时报告 `out_of_scope`，不静默替换。
 
 ## Team 初始化触发提示词
 
@@ -72,7 +73,7 @@ git submodule update --init --recursive
 克隆git@github.com:sunlight-IT/embedded-ai-framework.git，并且初始化这个team和工程
 ```
 
-本次团队与工程初始化即由该提示词触发；后续确认编入模块、接入构建层等按 lead 与角色卡流程推进。
+本次团队与工程初始化即由该提示词触发；后续由 lead 按 `.agents/agents/README.md` 的「初始化确认提问（lead → 用户）」向用户确认构建参数与编入范围，再按角色卡流程推进。
 
 ## 更新
 
