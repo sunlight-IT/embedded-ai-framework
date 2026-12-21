@@ -189,6 +189,80 @@ class PackagedScaffoldTests(unittest.TestCase):
         self.assertFalse((self.project / "cmake-source.json").exists())
         self.assertFalse((self.project / "workbench.json").exists())
 
+    def test_flat_cubemx_adaptation_from_packaged_skill(self):
+        project = self.tmp / "flat"
+        (project / "Core" / "Src").mkdir(parents=True)
+        (project / "Core" / "Inc").mkdir(parents=True)
+        (project / "Usr").mkdir(parents=True)
+        (project / "Core" / "Inc" / "main.h").write_text("#define MAIN_H 1\n", encoding="utf-8")
+        (project / "Core" / "Src" / "main.c").write_text(
+            '#include "main.h"\nint main(void) { return 0; }\n', encoding="utf-8"
+        )
+        (project / "Usr" / "core.c").write_text("int usr_core(void) { return 0; }\n", encoding="utf-8")
+        (project / "startup.s").write_text(".syntax unified\n", encoding="utf-8")
+        (project / "linker.ld").write_text("ENTRY(Reset_Handler)\n", encoding="utf-8")
+        args = [
+            "--layout", "flat-cubemx",
+            "--target", "STM32H743",
+            "--source-root", "Core/Src",
+            "--source-root", "Usr",
+            "--include-dir", "Core/Inc",
+            "--include-dir", "Usr",
+            "--define", "STM32H743xx",
+            "--define", "DEBUG",
+            "--mcu", "STM32H743xx",
+            "--cpu", "cortex-m7",
+            "--fpu", "fpv5-d16",
+            "--float-abi", "hard",
+            "--libc", "newlib-nano",
+            "--toolchain-file", "cmake/arm-none-eabi.cmake",
+            "--startup", "startup.s",
+            "--linker-script", "linker.ld",
+        ]
+        result = self.run_backend("plan", "--root", project, "--json", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["status"], "ready")
+        self.assertEqual(plan["mode"], "flat-cubemx")
+        contents = {action["path"]: action["content"] for action in plan["actions"]}
+        self.assertEqual(
+            set(contents),
+            {
+                "CMakeLists.txt",
+                "CMakePresets.json",
+                "cmake/arm-none-eabi.cmake",
+                "cmake-source.json",
+                "cmake/workbench_sources.cmake",
+            },
+        )
+        self.assertIn("project(STM32H743 C ASM)", contents["CMakeLists.txt"])
+        self.assertIn("add_executable(STM32H743)", contents["CMakeLists.txt"])
+        self.assertIn('"${CMAKE_CURRENT_LIST_DIR}/startup.s"', contents["CMakeLists.txt"])
+        self.assertIn("--specs=nano.specs", contents["cmake/arm-none-eabi.cmake"])
+        self.assertNotIn("-nostdlib", contents["cmake/arm-none-eabi.cmake"])
+        self.assertIn(
+            'include("${CMAKE_CURRENT_LIST_DIR}/cmake/workbench_sources.cmake")',
+            contents["CMakeLists.txt"],
+        )
+        startup_before = (project / "startup.s").read_bytes()
+        linker_before = (project / "linker.ld").read_bytes()
+        plan_path = self.tmp / "flat-plan.json"
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        applied = self.run_backend("apply", "--root", project, "--plan", plan_path, "--json")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual((project / "startup.s").read_bytes(), startup_before)
+        self.assertEqual((project / "linker.ld").read_bytes(), linker_before)
+        config = json.loads((project / "cmake-source.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["target"], "STM32H743")
+        self.assertEqual(
+            config["sources"], ["Core/Src/main.c", "Usr/core.c"]
+        )
+        self.assertEqual(config["includeDirs"], ["Core/Inc", "Usr"])
+        self.assertEqual(config["includeVisibility"], "PUBLIC")
+        manifest = (project / "cmake" / "workbench_sources.cmake").read_text(encoding="utf-8")
+        self.assertIn("target_sources(STM32H743 PRIVATE", manifest)
+        self.assertIn("target_include_directories(STM32H743 PUBLIC", manifest)
+
 
 if __name__ == "__main__":
     unittest.main()

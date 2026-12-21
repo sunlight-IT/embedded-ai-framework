@@ -4,6 +4,22 @@
 每次修改 `SKILL.md`、`references/`、`scripts/` 或 `assets/` 时，在顶部新增版本条目，
 并用 `scripts/check_skill_log.py --show` 更新 manifest。
 
+## v0.4.0 — 2026-12-21 — 新增显式平铺工程 `flat-cubemx` 适配（newlib-nano / 根级产物契约）
+
+- Goal: 为已有平铺源码、真实启动/链接脚本且不采用 CubeMX 生成 CMake 的 STM32H743 工程提供可审计的首次适配路径：显式接收源根/exclude/include/宏/target，根级生成 CMake 与预设，不修改业务源码、启动文件或链接脚本。
+- Changed:
+  - 权威 `tools/cmake_bootstrap.py`：`Options` 新增 `layout`、`defines`；CLI 新增 `--layout`、可重复 `--define`；`plan --layout flat-cubemx` 进入独立 `_plan_flat_cubemx`，不复用 S1 minimal 路径。仅支持 Cortex-M7/fpv5-d16/hard-float/newlib-nano；拒绝非法 target/mcu/define、缺失/越界 source-root/include-dir/startup/linker-script，返回相应 `needs_input`/`out_of_scope` 且零写入。
+  - 新适配生成且仅生成：根 `CMakeLists.txt`（root target、真实 startup、显式编译宏、HEX post-build）、根 `CMakePresets.json`（Unix Makefiles，`build/<presetName>`，Debug/Release）、`cmake/arm-none-eabi.cmake`（nano specs、FPU/CPU flags、`-T<linker>`、`-Wl,-Map=.../<target>.map`，无 `-nostdlib`）、`cmake-source.json`、由 `cmake_source.render_manifest` 生成并 include 的 `cmake/workbench_sources.cmake`。既有不同内容的 CMake/预设/工具链/冲突源清单不覆盖，返回 `needs_manual`；startup/linker 列入 `protectedPaths`；不创建 `workbench.json`/`tool/build.py`。
+  - `scripts/cmake_bootstrap.py` 与权威工作台逐字节同步；`scripts/cmake_source.py` 无改动（已支持 `.c/.s/.S` 扫描、exclude、includeDirs/includeVisibility）。
+  - 文档更新 `SKILL.md` 版本 0.4.0、用途/限制/目录与契约；`references/workflow.md` 新增 §4.1（CLI、生成范围、失败边界、验证交 `toolchain`）及 §6/§7 检查项。
+  - 测试：权威 `tests/test_cmake_bootstrap.py` 新增 4 项 flat 用例（plan/apply/重复 plan、缺真实启动链接、冲突根 CMake 不覆盖、libc/define 校验）；`tests/test_packaged_scaffold.py` 新增 1 项打包副本 flat apply 用例。
+- Verified:
+  - 红：权威新增 flat 用例因尚无 `--layout/--define` 全部失败；打包副本新增用例同步前因旧后端 `unrecognized arguments` 失败。
+  - 绿：工作台 `.venv\Scripts\python.exe -B -m pytest -q tests/test_cmake_bootstrap.py tests/test_cmake_source_tool.py` → 28 passed；打包 skill `python -B -X utf8 -m unittest discover -s tests -p test_*.py -v` → 6 passed；两份 `cmake_bootstrap.py` SHA-256 一致（`a62a268cd75b1f76…`）。
+  - 用当前工程源码的临时副本（未写当前工程）按显式宏 `STM32H743xx/USE_HAL_DRIVER/USE_PWR_LDO_SUPPLY/DEBUG/CMB_USER_CFG/USE_FULL_LL_DRIVER`、33 includeDirs、排除测试/CLI/缺 libcanard 的 DSDL 与 `dronecan_rx_app.c`/缺头文件的 `ll_bdma.c` 后，共 219 源文件；`cmake --preset Debug`、`cmake --build --preset Debug -- -j2` 均 exit 0，产出 `build/Debug/STM32H743.elf|.hex|.map`，链接用量 FLASH 77928 B/2 MiB、RAM 114824 B/512 KiB、RAM_D2 173248 B/288 KiB、RAM_D3 8320 B/64 KiB。
+- Open: `flat-cubemx` 只实现本次确认的 flat/newlib-nano/RTT 可行路径；它不接受任意 CPU/FPU/libc，也不替调用者选择业务排除项或补 third-party 依赖。缺失的 `embedded_cli.h`/`canard.h` 及被排除文件没有被创建、删除或修改；当前工程实际写入与构建验证在工程侧记录。
+- manifest: `40fa73146b15afbb`
+
 ## v0.3.1 — 2026-12-21 — 修复打包模板缺失/错误根路径、自定义 target 与模板错误处理
 
 - Goal: 修复 `skills/cmake-scaffold` 作为独立副本使用时，S1 兼容配置在 plan 阶段因模板根路径错误而抛出 `FileNotFoundError` 的问题；同步修复自定义 target 被静默渲染为 `app`、不安全 target 名未校验、缺失模板直接 traceback、打包模板资产不完整等缺陷。

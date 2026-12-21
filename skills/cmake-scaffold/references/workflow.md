@@ -69,6 +69,30 @@ python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json [options]
 7. S1 产物位于 `obj/build/<mode>/<target>.elf|.hex|.bin|.map`。接入 `embedded-tool` 时，其 `.embedded-tool/project.json` 必须使用 `paths.cmakeLists=obj/CMakeLists.txt`、`paths.buildDir=obj/build` 与一致的 artifacts；若既有工具期望根级 `CMakeLists.txt`/`build/`，须由项目方确认契约后再适配，不能假设自动一致。
 8. 打包副本的 `assets/minimal/` 必须包含工作台模板 `requiredFiles` 全集（11 文件）。模板缺失、不可读或目标路径是目录等非普通文件时返回 `needs_manual`、`actions=[]`、零写入与明确错误消息，不允许 traceback。`cmake_bootstrap.py` 模板定位顺序为工作台 `templates/cortex-m7-minimal/` → skill 打包布局 `assets/minimal/`。
 
+## 4.1 平铺源码工程：显式 `flat-cubemx` 适配
+
+用于已有平铺目录（例如 `Core/`、`Drivers/`、`Middlewares/`、`FATFS/`、`LWIP/`、`USB_DEVICE/`、`Usr/`）和真实启动/链接脚本，但没有 CMake、且项目方明确不采用 CubeMX 生成 CMake 的工程。它与 S1 模板无关，不会生成 `obj/` 构建文件或覆盖源码。
+
+```bash
+python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json \
+  --layout flat-cubemx --target <target> --mcu <MCU宏名> \
+  --source-root <目录> [--source-root <目录> ...] \
+  [--exclude <路径> ...] [--include-dir <目录> ...] \
+  [--define <宏[=值]> ...] \
+  --cpu cortex-m7 --fpu fpv5-d16 --float-abi hard --libc newlib-nano \
+  --toolchain-file cmake/arm-none-eabi.cmake \
+  --startup <真实启动文件> --linker-script <真实链接脚本>
+```
+
+规则与边界：
+
+1. 所有输入必须由项目方确认：`target/mcu/source-root/include-dir/define/startup/linker-script` 均不推断；至少一个 `source-root`。缺少或非法名称 → `needs_input`、零写入；除 Cortex-M7/fpv5-d16/hard-float/newlib-nano 外 → `out_of_scope`。`define` 只接受 `NAME` 或 `NAME=VALUE`（字母/数字/`_`/`.`/`+`/`-` 的安全值），拒绝 CMake 注入字符。
+2. 生成动作仅限根级 `CMakeLists.txt`、`CMakePresets.json`、`cmake/arm-none-eabi.cmake`、`cmake-source.json` 与 `cmake/workbench_sources.cmake`。根 CMake 使用目标自身的 `startup`，源和 include 由 `cmake_source.render_manifest` 生成；生成器不会修改任何现有 `.c/.h/.s/.S`、启动文件或链接脚本。
+3. 预设使用 `Unix Makefiles`、`binaryDir=${sourceDir}/build/${presetName}`、`Debug`/`Release`；根 CMake 与工具链输出 `build/<mode>/<target>.elf|.hex|.map`，工具链使用 `--specs=nano.specs`，不使用 `-nostdlib`；`DEBUG`、`CMB_USER_CFG`、`USE_FULL_LL_DRIVER` 等宏和 RTT syscall 源文件必须由调用者给出/选入，不由脚本硬编码。
+4. `startup` 与 `linker-script` 必须存在于工程内、彼此不同并列入 `protectedPaths`。已有不同内容的 `CMakeLists.txt`、`CMakePresets.json`、工具链文件、或根外/意外 CMake 文件 → `needs_manual` 零覆盖；已有可识别 `cmake-source.json` 与选项冲突同样拒绝。
+5. 调用者需按当前工程实际排除测试、其它工具链变体、缺第三方头文件或可选目录的源文件；脚本不会按目录名猜模块，也不会删除或改写被排除的文件。缺失 `syscalls.c/sysmem.c` 或 RTT 文件不会被自动补齐。
+6. 已完成静态自检后，构建验证仍由 `toolchain` 使用 `embedded-tool` 执行。`buildReady:true` 与真实编译链接成功分开报告。
+
 ## 5. 测试层
 
 - `obj/cmake/tests/CMakeLists.txt` 是独立 CMake 工程：不要把 `obj/cmake/tests` 加进顶层固件的 `add_subdirectory`，不要改测试的 `project()`。
@@ -83,6 +107,7 @@ python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json [options]
 ```bash
 python <skill>/scripts/cmake_bootstrap.py detect --root <project> --json
 python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json --target app --source-root source --mcu <MCU> --cpu cortex-m7 --fpu fpv5-d16 --float-abi hard --libc none --toolchain-file obj/cmake/arm-none-eabi.cmake --startup obj/startup.c --linker-script obj/linker.ld
+python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json --layout flat-cubemx --target <target> --source-root Core/Src --mcu <MCU宏名> --cpu cortex-m7 --fpu fpv5-d16 --float-abi hard --libc newlib-nano --toolchain-file cmake/arm-none-eabi.cmake --startup <startup.s> --linker-script <linker.ld>
 python <skill>/scripts/cmake_bootstrap.py apply --root <project> --plan <plan.json> --json
 ```
 
@@ -121,6 +146,7 @@ python <skill>/scripts/cmake_source.py --project <project-root> clean-missing
 - [ ] `source/test/host`、`source/test/onchip` 不在固件源清单。
 - [ ] `obj/cmake/tests/CMakeLists.txt` 未被顶层固件包含。
 - [ ] `cmake-source.json` 的 target、manifest 与实际 CMake 一致。
+- [ ] `flat-cubemx` 的源集合/宏/include/排除项已由当前工程证据确认；启动/链接脚本哈希未变，未覆盖已有不同构建文件。
 - [ ] 已有 `cmake-source.json` 未被 builder 重写；权威/手改 manifest 处理符合 D7。
 - [ ] `cmake-builder` 已做静态自检；agent 团队中 configure/build 已交 `toolchain`（非团队场景由使用者执行），或明确报告未验证原因。
 - [ ] 未烧录、未执行 Git 提交（除非任务另有要求）。

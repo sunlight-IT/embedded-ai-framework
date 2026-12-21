@@ -60,6 +60,7 @@ LIBRARY_KINDS = {"STATIC", "SHARED", "MODULE", "OBJECT", "INTERFACE"}
 DEFAULT_S1_TARGET = "app"
 DEFAULT_S1_MANIFEST = "obj/workbench_sources.cmake"
 CUBEMX_MANIFEST = "obj/cmake/Usr/workbench_sources.cmake"
+FLAT_CUBEMX_MANIFEST = "cmake/workbench_sources.cmake"
 CUBEMX_EXCLUDES = [
     "source/core",
     "source/stm_hal_ll",
@@ -120,6 +121,8 @@ class Options:
     startup: str | None = None
     linker_script: str | None = None
     libc: str | None = None
+    layout: str | None = None
+    defines: list[str] = field(default_factory=list)
 
 
 def _clean_rel(value: str, *, allow_dot: bool = False) -> str:
@@ -747,6 +750,7 @@ def _base_plan(root: Path, options: Options) -> dict[str, Any]:
         "sources": [],
         "excluded": [],
         "includeDirs": [],
+        "defines": [],
         "missingInputs": [],
         "protectedPaths": [],
         "allowedWrites": [],
@@ -784,6 +788,8 @@ def options_from_plan(plan: dict[str, Any]) -> Options:
         startup=raw.get("startup"),
         linker_script=raw.get("linker_script"),
         libc=raw.get("libc"),
+        layout=raw.get("layout"),
+        defines=list(raw.get("defines", [])),
     )
 
 
@@ -964,6 +970,377 @@ def _plan_s1(root: Path, options: Options) -> dict[str, Any]:
     plan["mode"] = "bootstrap"
     plan["message"] = "template-compatible S1 bootstrap plan is ready"
     return _finalize_plan(root, plan, template_files)
+
+
+def _flat_toolchain_text(options: Options, linker_script: str) -> str:
+    target_flags = (
+        f"-mcpu={options.cpu} -mthumb -mfpu={options.fpu} "
+        f"-mfloat-abi={options.float_abi}"
+    )
+    lines = [
+        "set(CMAKE_SYSTEM_NAME Generic)",
+        "set(CMAKE_SYSTEM_PROCESSOR arm)",
+        "",
+        "set(CMAKE_C_COMPILER arm-none-eabi-gcc)",
+        "set(CMAKE_CXX_COMPILER arm-none-eabi-g++)",
+        "set(CMAKE_ASM_COMPILER arm-none-eabi-gcc)",
+        "set(CMAKE_OBJCOPY arm-none-eabi-objcopy)",
+        "set(CMAKE_SIZE arm-none-eabi-size)",
+        "",
+        'set(CMAKE_EXECUTABLE_SUFFIX_ASM ".elf")',
+        'set(CMAKE_EXECUTABLE_SUFFIX_C ".elf")',
+        'set(CMAKE_EXECUTABLE_SUFFIX_CXX ".elf")',
+        "set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)",
+        "",
+        f'set(TARGET_FLAGS "{target_flags}")',
+        'set(CMAKE_C_FLAGS_INIT "${TARGET_FLAGS} -ffunction-sections -fdata-sections")',
+        'set(CMAKE_C_FLAGS_DEBUG_INIT "-Og -g3")',
+        'set(CMAKE_C_FLAGS_RELEASE_INIT "-Os -g0")',
+        'set(CMAKE_CXX_FLAGS_INIT "${TARGET_FLAGS} -ffunction-sections -fdata-sections")',
+        'set(CMAKE_CXX_FLAGS_DEBUG_INIT "-Og -g3")',
+        'set(CMAKE_CXX_FLAGS_RELEASE_INIT "-Os -g0")',
+        'set(CMAKE_ASM_FLAGS_INIT "${TARGET_FLAGS} -x assembler-with-cpp")',
+        'set(CMAKE_ASM_FLAGS_DEBUG_INIT "-g3")',
+        'set(CMAKE_ASM_FLAGS_RELEASE_INIT "-g0")',
+        (
+            'set(CMAKE_EXE_LINKER_FLAGS_INIT "${TARGET_FLAGS} --specs=nano.specs '
+            "-Wl,--gc-sections "
+            f"-T${{CMAKE_SOURCE_DIR}}/{linker_script} "
+            "-Wl,-Map=${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map "
+            '-Wl,--print-memory-usage")'
+        ),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _flat_presets_text(toolchain_file: str) -> str:
+    data = {
+        "version": 3,
+        "configurePresets": [
+            {
+                "name": "default",
+                "hidden": True,
+                "generator": "Unix Makefiles",
+                "binaryDir": "${sourceDir}/build/${presetName}",
+                "toolchainFile": "${sourceDir}/" + toolchain_file,
+            },
+            {
+                "name": "Debug",
+                "inherits": "default",
+                "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"},
+            },
+            {
+                "name": "Release",
+                "inherits": "default",
+                "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"},
+            },
+        ],
+        "buildPresets": [
+            {"name": "Debug", "configurePreset": "Debug"},
+            {"name": "Release", "configurePreset": "Release"},
+        ],
+    }
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+
+
+def _flat_cmake_lists_text(
+    target: str,
+    mcu: str,
+    defines: list[str],
+    startup: str,
+    manifest: str,
+) -> str:
+    lines = [
+        "cmake_minimum_required(VERSION 3.22)",
+        "",
+        "set(CMAKE_C_STANDARD 11)",
+        "set(CMAKE_C_STANDARD_REQUIRED ON)",
+        "set(CMAKE_C_EXTENSIONS ON)",
+        "set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)",
+        "",
+        f"project({target} C ASM)",
+        f"add_executable({target})",
+        "",
+        f"target_sources({target} PRIVATE",
+        f'    "${{CMAKE_CURRENT_LIST_DIR}}/{startup}"',
+        ")",
+        "",
+        f"target_compile_definitions({target} PRIVATE",
+        f"    {mcu}",
+    ]
+    for define in defines:
+        if define != mcu:
+            lines.append(f"    {define}")
+    lines.extend(
+        [
+            ")",
+            "",
+            f'include("${{CMAKE_CURRENT_LIST_DIR}}/{manifest}")',
+            "",
+            f"add_custom_command(TARGET {target} POST_BUILD",
+            (
+                f"    COMMAND ${{CMAKE_OBJCOPY}} -O ihex "
+                f"$<TARGET_FILE:{target}> ${{CMAKE_BINARY_DIR}}/{target}.hex"
+            ),
+            f'    COMMENT "Generating {target}.hex"',
+            ")",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _append_flat_generated(
+    actions: list[dict[str, Any]],
+    path: Path,
+    root: Path,
+    content: str,
+    label: str,
+) -> None:
+    encoded = content.encode("utf-8")
+    rel = _rel(root, path)
+    if path.exists():
+        if not path.is_file() or path.read_bytes() != encoded:
+            raise ParseUnsupported(
+                f"existing {label} conflicts with flat-cubemx plan; refusing to overwrite: {rel}"
+            )
+        return
+    actions.append(
+        {
+            "kind": "create",
+            "path": rel,
+            "beforeHash": None,
+            "afterHash": _sha_bytes(encoded),
+            "content": content,
+        }
+    )
+
+
+def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
+    plan = _base_plan(root, options)
+    plan["state"] = "no_cmake"
+    plan["mode"] = "flat-cubemx"
+    missing: list[str] = []
+    if not options.target:
+        missing.append("target")
+    for key in ("mcu", "cpu", "fpu", "float_abi", "libc", "toolchain_file", "startup", "linker_script"):
+        if not getattr(options, key):
+            missing.append(key.replace("_", "-"))
+    if not options.source_roots:
+        missing.append("source-root")
+    plan["missingInputs"] = missing
+    if missing:
+        plan["status"] = "needs_input"
+        plan["message"] = "missing required flat-cubemx adaptation inputs"
+        return _finalize_plan(root, plan)
+    target = options.target or ""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.+-]*", target):
+        plan["status"] = "needs_input"
+        plan["missingInputs"].append("target")
+        plan["message"] = "target must be a safe CMake target name (letters, digits, _, ., + or -)"
+        return _finalize_plan(root, plan)
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", options.mcu or ""):
+        plan["status"] = "needs_input"
+        plan["missingInputs"].append("mcu")
+        plan["message"] = "mcu must be a safe C preprocessor identifier (for example STM32H743xx)"
+        return _finalize_plan(root, plan)
+    if (
+        options.cpu != "cortex-m7"
+        or options.fpu != "fpv5-d16"
+        or options.float_abi != "hard"
+        or options.libc != "newlib-nano"
+    ):
+        plan["status"] = "out_of_scope"
+        plan["message"] = "flat-cubemx supports only Cortex-M7/fpv5-d16/hard-float/newlib-nano"
+        return _finalize_plan(root, plan)
+    defines: list[str] = []
+    for raw in options.defines:
+        value = str(raw).strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_.+-]+)?", value):
+            plan["status"] = "needs_input"
+            plan["missingInputs"].append("define")
+            plan["message"] = "define must be NAME or NAME=VALUE using letters, digits, _, ., + or -"
+            return _finalize_plan(root, plan)
+        if value not in defines:
+            defines.append(value)
+    try:
+        source_roots: list[str] = []
+        seen_roots: set[str] = set()
+        for raw in options.source_roots:
+            rel = _clean_rel(raw, allow_dot=True)
+            if rel.casefold() not in seen_roots:
+                seen_roots.add(rel.casefold())
+                source_roots.append(rel)
+        excludes = sorted(
+            {_clean_rel(raw) for raw in options.excludes},
+            key=str.casefold,
+        )
+        include_dirs = sorted(
+            {_clean_rel(raw) for raw in options.include_dirs},
+            key=str.casefold,
+        )
+        startup = _clean_rel(options.startup or "")
+        linker_script = _clean_rel(options.linker_script or "")
+        toolchain_file = _clean_rel(options.toolchain_file or "")
+    except cmake_source.CliError as exc:
+        plan["status"] = "needs_input"
+        plan["message"] = str(exc)
+        return _finalize_plan(root, plan)
+    for root_rel in source_roots:
+        path = root if root_rel == "." else root / root_rel
+        if not path.is_dir():
+            plan["status"] = "needs_input"
+            plan["missingInputs"].append(f"source-root:{root_rel}")
+            plan["message"] = f"source root does not exist: {root_rel}"
+            return _finalize_plan(root, plan)
+    for include_rel in include_dirs:
+        if not (root / include_rel).is_dir():
+            plan["status"] = "needs_input"
+            plan["missingInputs"].append(f"include-dir:{include_rel}")
+            plan["message"] = f"include directory does not exist: {include_rel}"
+            return _finalize_plan(root, plan)
+    for option_name, rel in (("startup", startup), ("linker-script", linker_script)):
+        if not (root / rel).is_file():
+            plan["status"] = "needs_input"
+            plan["missingInputs"].append(option_name)
+            plan["message"] = f"{option_name.replace('-', ' ')} file not found: {rel}"
+            return _finalize_plan(root, plan)
+    if startup == linker_script:
+        plan["status"] = "needs_input"
+        plan["missingInputs"].append("startup")
+        plan["message"] = "startup and linker-script must be different files"
+        return _finalize_plan(root, plan)
+    manifest = FLAT_CUBEMX_MANIFEST
+    if toolchain_file in {
+        startup,
+        linker_script,
+        manifest,
+        "cmake-source.json",
+        "CMakeLists.txt",
+        "CMakePresets.json",
+    }:
+        plan["status"] = "needs_input"
+        plan["missingInputs"].append("toolchain-file")
+        plan["message"] = f"toolchain-file conflicts with an input or generated path: {toolchain_file}"
+        return _finalize_plan(root, plan)
+    if Path(toolchain_file).suffix.casefold() != ".cmake":
+        plan["status"] = "needs_input"
+        plan["missingInputs"].append("toolchain-file")
+        plan["message"] = "toolchain-file must be a project-relative .cmake path"
+        return _finalize_plan(root, plan)
+    plan["target"] = target
+    plan["sourceRoots"] = source_roots
+    plan["excluded"] = excludes
+    plan["includeDirs"] = include_dirs
+    plan["defines"] = defines
+    plan["protectedPaths"] = sorted({startup, linker_script})
+    actions: list[dict[str, Any]] = []
+    try:
+        markers = _find_non_cmake_markers(root)
+        if markers:
+            plan["state"] = "unsupported"
+            plan["status"] = "out_of_scope"
+            plan["message"] = "non-CMake build markers coexist with flat adaptation: " + ", ".join(markers)
+            return _finalize_plan(root, plan)
+        project_files, unrelated_files, presets = _find_cmake_files(root)
+        if unrelated_files:
+            raise ParseUnsupported("unrelated CMake files exist; refusing flat-cubemx adaptation")
+        for path in project_files:
+            if _rel(root, path) != "CMakeLists.txt":
+                raise ParseUnsupported(
+                    f"unexpected CMakeLists outside root build contract: {_rel(root, path)}"
+                )
+        for path in presets:
+            if _rel(root, path) != "CMakePresets.json":
+                raise ParseUnsupported(
+                    f"unexpected CMakePresets outside root build contract: {_rel(root, path)}"
+                )
+        existing = _existing_config(root)
+        if existing is not None:
+            if (
+                existing["target"] != target
+                or existing["manifest"] != manifest
+                or existing["sourceRoots"] != source_roots
+                or existing["exclude"] != excludes
+                or existing["includeDirs"] != include_dirs
+            ):
+                raise ParseUnsupported(
+                    "existing cmake-source.json conflicts with flat-cubemx plan options"
+                )
+            config = existing
+            if not config["sources"]:
+                raise ParseUnsupported("existing cmake-source.json has no sources")
+        else:
+            sources = _scan_sources(
+                root,
+                source_roots,
+                excludes,
+                {startup, linker_script},
+            )
+            if not sources:
+                plan["status"] = "needs_input"
+                plan["missingInputs"].append("sources")
+                plan["message"] = "no .c/.S sources found under the selected source roots"
+                return _finalize_plan(root, plan)
+            config = {
+                "sourceRoots": source_roots,
+                "target": target,
+                "manifest": manifest,
+                "exclude": excludes,
+                "sources": sources,
+                "includeDirs": include_dirs,
+                "includeVisibility": "PUBLIC",
+            }
+        plan["sources"] = config["sources"]
+        plan["includeDirs"] = config["includeDirs"]
+        plan["state"] = (
+            "existing_cmake"
+            if (root / "CMakeLists.txt").exists() or (root / "CMakePresets.json").exists()
+            else "no_cmake"
+        )
+        cmake_text = _flat_cmake_lists_text(
+            target,
+            options.mcu or "",
+            defines,
+            startup,
+            manifest,
+        )
+        presets_text = _flat_presets_text(toolchain_file)
+        toolchain_text = _flat_toolchain_text(options, linker_script)
+        _append_flat_generated(actions, root / "CMakeLists.txt", root, cmake_text, "CMakeLists.txt")
+        _append_flat_generated(actions, root / "CMakePresets.json", root, presets_text, "CMakePresets.json")
+        _append_flat_generated(
+            actions,
+            root / toolchain_file,
+            root,
+            toolchain_text,
+            "toolchain file",
+        )
+        if existing is None:
+            _append_flat_generated(
+                actions,
+                root / "cmake-source.json",
+                root,
+                _config_json(config),
+                "cmake-source.json",
+            )
+        manifest_action = _manifest_action(
+            root,
+            manifest,
+            cmake_source.render_manifest(root, config),
+        )
+        if manifest_action is not None:
+            actions.append(manifest_action)
+    except ParseUnsupported as exc:
+        plan["status"] = "needs_manual"
+        plan["message"] = str(exc)
+        plan["actions"] = []
+        return _finalize_plan(root, plan)
+    plan["actions"] = actions
+    plan["status"] = "ready"
+    plan["message"] = "flat-layout project CMake adaptation plan is ready"
+    return _finalize_plan(root, plan)
 
 
 def _append_include_after_target(text: str, target: dict[str, Any], manifest_rel: str) -> str:
@@ -1257,6 +1634,15 @@ def make_plan(root: Path | str, options: Options | None = None) -> dict[str, Any
     if not root.is_dir():
         raise BootstrapError(f"project directory does not exist: {root}")
     options = options or Options()
+    if options.layout == "flat-cubemx":
+        return _plan_flat_cubemx(root, options)
+    if options.layout:
+        plan = _base_plan(root, options)
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_input"
+        plan["missingInputs"] = ["layout"]
+        plan["message"] = f"unsupported layout: {options.layout}"
+        return _finalize_plan(root, plan)
     project_files, unrelated_files, presets = _find_cmake_files(root)
     markers = _find_non_cmake_markers(root)
     plan = _base_plan(root, options)
@@ -1411,6 +1797,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--startup")
             p.add_argument("--linker-script", dest="linker_script")
             p.add_argument("--libc")
+            p.add_argument("--layout")
+            p.add_argument("--define", action="append", default=[], dest="defines")
         if name == "apply":
             p.add_argument("--plan", required=True)
     return parser
@@ -1430,6 +1818,8 @@ def _options_from_args(args: argparse.Namespace) -> Options:
         startup=getattr(args, "startup", None),
         linker_script=getattr(args, "linker_script", None),
         libc=getattr(args, "libc", None),
+        layout=getattr(args, "layout", None),
+        defines=list(getattr(args, "defines", []) or []),
     )
 
 
