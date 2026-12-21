@@ -94,6 +94,7 @@ python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json \
 6. `startup` 与 `linker-script` 必须存在于工程内、彼此不同并列入 `protectedPaths`。已有不同内容的 `CMakeLists.txt`、`CMakePresets.json`、工具链文件、或根外/意外 CMake 文件 → `needs_manual` 零覆盖；已有可识别 `cmake-source.json` 与选项冲突同样拒绝。
 7. 调用者需按当前工程实际排除未选模块、测试、其它工具链变体、缺第三方头文件或可选目录的源文件；脚本不会按目录名猜模块，也不会删除或改写被排除的文件。缺失 `syscalls.c/sysmem.c` 或 RTT 文件不会被自动补齐。
 8. 已完成静态自检后，构建验证仍由 `toolchain` 使用 `embedded-tool` 执行。`buildReady:true` 与真实编译链接成功分开报告。
+9. 配置 flags 与宏必须按配置隔离：工具链以 cache 变量直接锁定最终的 `CMAKE_<LANG>_FLAGS_DEBUG|RELEASE`（C/C++：Debug `-Og -g3`、Release `-Os -g0 -DNDEBUG`；ASM：Debug `-g3`、Release `-g0`），不得只写 `*_FLAGS_*_INIT` 后让 CMake 默认 flags 追加在后（否则 Release 会变成 `-Os -g0 -O3 -DNDEBUG`，`-O3` 实际生效）。`--define DEBUG` 或 `DEBUG=<值>` 仅在 Debug 配置定义，Release 的 `C_DEFINES` 不含 `-DDEBUG`；其它 `--define` 仍对所有配置生效。验收须查看实际 `flags.make` 或 `compile_commands.json`，不得仅看计划文本或缓存期望。
 
 ## 5. 测试层
 
@@ -149,6 +150,7 @@ python <skill>/scripts/cmake_source.py --project <project-root> clean-missing
 - [ ] `obj/cmake/tests/CMakeLists.txt` 未被顶层固件包含。
 - [ ] `cmake-source.json` 的 target、manifest 与实际 CMake 一致。
 - [ ] `flat-cubemx` 的编入模块已向用户列出候选并获得明确确认，`--confirm-modules` 仅在确认后使用；源集合/宏/include/排除项按已确认模块和当前工程证据落地；省略 `--libc` 时为 `newlib-nano`，启动/链接脚本哈希未变，未覆盖已有不同构建文件。
+- [ ] `flat-cubemx` 实际 `flags.make`：Debug 的 `C_FLAGS` 为 `-Og -g3`（无额外 `-g`/`-O3`）且 `C_DEFINES` 含 `-DDEBUG`；Release 的 `C_FLAGS` 为 `-Os -g0 -DNDEBUG`（无 `-O3`、无 `-DDEBUG`）；ASM flags 无 CMake 默认追加项。
 - [ ] 已有 `cmake-source.json` 未被 builder 重写；权威/手改 manifest 处理符合 D7。
 - [ ] `cmake-builder` 已做静态自检；agent 团队中 configure/build 已交 `toolchain`（非团队场景由使用者执行），或明确报告未验证原因。
 - [ ] 未烧录、未执行 Git 提交（除非任务另有要求）。

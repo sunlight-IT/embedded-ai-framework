@@ -997,14 +997,17 @@ def _flat_toolchain_text(options: Options, linker_script: str) -> str:
         "",
         f'set(TARGET_FLAGS "{target_flags}")',
         'set(CMAKE_C_FLAGS_INIT "${TARGET_FLAGS} -ffunction-sections -fdata-sections")',
-        'set(CMAKE_C_FLAGS_DEBUG_INIT "-Og -g3")',
-        'set(CMAKE_C_FLAGS_RELEASE_INIT "-Os -g0")',
+        # Pin final per-config flags as cache entries. *_INIT is appended to
+        # CMake's compiler defaults, which leaves -O3 after -Os and -g after
+        # -Og/-g3 in the effective command line.
+        'set(CMAKE_C_FLAGS_DEBUG "-Og -g3" CACHE STRING "C flags for Debug" FORCE)',
+        'set(CMAKE_C_FLAGS_RELEASE "-Os -g0 -DNDEBUG" CACHE STRING "C flags for Release" FORCE)',
         'set(CMAKE_CXX_FLAGS_INIT "${TARGET_FLAGS} -ffunction-sections -fdata-sections")',
-        'set(CMAKE_CXX_FLAGS_DEBUG_INIT "-Og -g3")',
-        'set(CMAKE_CXX_FLAGS_RELEASE_INIT "-Os -g0")',
+        'set(CMAKE_CXX_FLAGS_DEBUG "-Og -g3" CACHE STRING "C++ flags for Debug" FORCE)',
+        'set(CMAKE_CXX_FLAGS_RELEASE "-Os -g0 -DNDEBUG" CACHE STRING "C++ flags for Release" FORCE)',
         'set(CMAKE_ASM_FLAGS_INIT "${TARGET_FLAGS} -x assembler-with-cpp")',
-        'set(CMAKE_ASM_FLAGS_DEBUG_INIT "-g3")',
-        'set(CMAKE_ASM_FLAGS_RELEASE_INIT "-g0")',
+        'set(CMAKE_ASM_FLAGS_DEBUG "-g3" CACHE STRING "ASM flags for Debug" FORCE)',
+        'set(CMAKE_ASM_FLAGS_RELEASE "-g0" CACHE STRING "ASM flags for Release" FORCE)',
         (
             'set(CMAKE_EXE_LINKER_FLAGS_INIT "${TARGET_FLAGS} --specs=nano.specs '
             "-Wl,--gc-sections "
@@ -1073,7 +1076,13 @@ def _flat_cmake_lists_text(
         f"    {mcu}",
     ]
     for define in defines:
-        if define != mcu:
+        if define == mcu:
+            continue
+        if define.split("=", 1)[0] == "DEBUG":
+            # DEBUG is a Debug-configuration macro; keep it out of Release
+            # (Release still gets NDEBUG from the pinned flags above).
+            lines.append(f'    "$<$<CONFIG:Debug>:{define}>"')
+        else:
             lines.append(f"    {define}")
     lines.extend(
         [

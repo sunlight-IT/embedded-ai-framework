@@ -238,8 +238,25 @@ class PackagedScaffoldTests(unittest.TestCase):
         self.assertIn("project(STM32H743 C ASM)", contents["CMakeLists.txt"])
         self.assertIn("add_executable(STM32H743)", contents["CMakeLists.txt"])
         self.assertIn('"${CMAKE_CURRENT_LIST_DIR}/startup.s"', contents["CMakeLists.txt"])
+        self.assertIn('"$<$<CONFIG:Debug>:DEBUG>"', contents["CMakeLists.txt"])
+        self.assertNotIn("\n    DEBUG\n", contents["CMakeLists.txt"])
         self.assertIn("--specs=nano.specs", contents["cmake/arm-none-eabi.cmake"])
         self.assertNotIn("-nostdlib", contents["cmake/arm-none-eabi.cmake"])
+        toolchain = contents["cmake/arm-none-eabi.cmake"]
+        self.assertIn(
+            'set(CMAKE_C_FLAGS_DEBUG "-Og -g3" CACHE STRING "C flags for Debug" FORCE)',
+            toolchain,
+        )
+        self.assertIn(
+            'set(CMAKE_C_FLAGS_RELEASE "-Os -g0 -DNDEBUG" CACHE STRING "C flags for Release" FORCE)',
+            toolchain,
+        )
+        self.assertIn(
+            'set(CMAKE_ASM_FLAGS_RELEASE "-g0" CACHE STRING "ASM flags for Release" FORCE)',
+            toolchain,
+        )
+        self.assertNotIn("_FLAGS_RELEASE_INIT", toolchain)
+        self.assertNotIn("_FLAGS_DEBUG_INIT", toolchain)
         self.assertIn(
             'include("${CMAKE_CURRENT_LIST_DIR}/cmake/workbench_sources.cmake")',
             contents["CMakeLists.txt"],

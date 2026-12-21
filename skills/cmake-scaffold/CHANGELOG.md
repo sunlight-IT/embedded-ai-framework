@@ -4,6 +4,23 @@
 每次修改 `SKILL.md`、`references/`、`scripts/` 或 `assets/` 时，在顶部新增版本条目，
 并用 `scripts/check_skill_log.py --show` 更新 manifest。
 
+## v0.4.2 — 2026-12-21 — 修正 flat-cubemx 配置 flags 与 DEBUG 宏隔离
+
+- Goal: 修复 `flat-cubemx` 生成的 Release 同时携带 `-Os` 与后置 `-O3`、并继续定义 `-DDEBUG` 的问题，确保各配置的实际编译命令与声明一致。
+- Changed:
+  - 权威 `tools/cmake_bootstrap.py`：`_flat_toolchain_text` 不再用 `CMAKE_{C,CXX,ASM}_FLAGS_{DEBUG,RELEASE}_INIT` 提供配置 flags（CMake 会在其后追加默认值），改为用 `CACHE STRING ... FORCE` 直接锁定最终值：C/C++ Debug `-Og -g3`、Release `-Os -g0 -DNDEBUG`；ASM Debug `-g3`、Release `-g0`。基础 `TARGET_FLAGS`、`-ffunction-sections -fdata-sections`、newlib-nano 链接参数不变。
+  - 权威 `tools/cmake_bootstrap.py`：`_flat_cmake_lists_text` 对名称为 `DEBUG` 的 `--define`（含 `DEBUG=...`）渲染为 `$<$<CONFIG:Debug>:...>`，仅 Debug 配置定义；其他 `--define` 仍全局生效。`DEBUG` 宏不再出现在 Release 的 `C_DEFINES`。
+  - `scripts/cmake_bootstrap.py`：与权威工作台逐字节同步（SHA-256 `c94bbc1897a71656399c8f8095d730602db3504433b4eaedf439664b2bc109a9`）。
+  - `SKILL.md`（v0.4.2）、`references/workflow.md` §4.1/检查清单：补充最终 flags 锁定、`DEBUG` 宏的配置隔离语义与验收时应检查实际 `flags.make`/`compile_commands.json` 的要求。
+  - 测试：权威 `tests/test_cmake_bootstrap.py` 增强 flat 计划文本断言，并新增真实 `cmake --preset Debug|Release` 回归 `test_flat_cubemx_config_flags_isolated_in_generated_build`，检查实际 `flags.make`、`CMakeCache.txt` 与 `C_DEFINES`；打包 `tests/test_packaged_scaffold.py` 同步检查新生成文本。
+  - 根 `README.md`：新增「Team 初始化触发提示词」章节，记录本次团队与工程初始化的原始提示词。
+- Verified:
+  - 工作台 `.venv\Scripts\python.exe -B -m pytest -q tests/test_cmake_bootstrap.py tests/test_cmake_source_tool.py` → **31 passed**（含新真实 configure 回归）。
+  - 打包副本 `python -B -X utf8 -m unittest discover -s skills/cmake-scaffold/tests -p test_*.py -v` → **6 passed**。
+  - 两份 `cmake_bootstrap.py` SHA-256 一致；临时 flat 工程真实 configure 后，Debug `C_FLAGS` 含 `-Og -g3`、无额外 `-g`/`-O3` 且 `C_DEFINES` 含 `-DDEBUG`；Release `C_FLAGS` 为 `-Os -g0 -DNDEBUG`、无 `-O3`/`-DDEBUG`，ASM flags 同样无默认追加项。
+- Open: 既有工程中由旧版生成且已存在的工具链文件不会被静默覆盖；接入新模板需由 `cmake-builder` 显式迁移/重新生成并在目标工程完成构建验证，本次框架修复本身不代表各已接入工程已经重新编译。
+- manifest: `070926ccb772ecff`
+
 ## v0.4.1 — 2026-12-21 — 新工程编入模块须用户确认；flat 适配默认 newlib-nano
 
 - Goal: 固化新工程复用框架时的两条交互契约：编入固件的模块必须先向用户列出候选并获得确认；真实工程适配默认使用 `newlib-nano`。

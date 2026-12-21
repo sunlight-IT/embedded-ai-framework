@@ -3,7 +3,7 @@ name: cmake-scaffold
 description: 当需要为 STM32/Cortex-M 工程搭建或修复 CMake 骨架（无 CMake 的最小骨架、已有 CMake/CubeMX 工程首次适配 workbench_sources.cmake 源清单、判断 CubeMX/自己/独立测试三类 CMakeLists 的归属）时使用；首版不支持 Keil/EIDE/Makefile 转换；不用于日常源文件增删。
 description_en: Use when scaffolding or repairing CMake for an STM32/Cortex-M project (new skeleton, first-time adaptation of an existing CMake/CubeMX project to workbench_sources.cmake, or deciding CMake layer ownership); Keil/EIDE/Makefile conversion is out of scope for the first version; not for routine source add/remove.
 allowed-tools: Read, Glob, Grep, Bash, Edit, Write, AskUserQuestion
-version: "0.4.1"
+version: "0.4.2"
 agent_created: true
 ---
 
@@ -81,6 +81,7 @@ agent_created: true
 - `flat-cubemx` 只在根级输出 `CMakeLists.txt`、`CMakePresets.json`、工具链文件、`cmake-source.json` 与 `cmake/workbench_sources.cmake`；真实启动与链接脚本是受保护只读输入，已存在的不同 CMake/预设/工具链一律 `needs_manual` 零覆盖。它不修改源码、不创建 `workbench.json`/`tool/build.py`、不编入缺失第三方依赖的组件；可选模块/测试/其它工具链变体的排除项由调用者按当前工程证据显式给出。
 - 编入模块必须先向用户确认：只读盘点当前工程可选的第三方库、模块、工具链变体和测试目录，列出候选及证据后由用户决定哪些编入；不得因目录存在就自动全部纳入，也不得以默认值代替用户选择。未确认时 `plan` 必须返回 `needs_input`（`missingInputs` 含 `modules-confirmation`）、零写入；获得用户明确确认后才传 `--confirm-modules`，并同步传入已确认模块对应的源根、排除项、宏与头文件路径。
 - `flat-cubemx` 默认并使用 `newlib-nano`：省略 `--libc` 时默认生效；显式其它 libc 返回 `out_of_scope`。工具链使用 `--specs=nano.specs`，不得使用 `-nostdlib`；是否走 RTT `_write` 由源清单与调用者宏决定，生成器不擅自新增或替换 syscall/启动源码。
+- `flat-cubemx` 必须显式锁定各配置的最终编译 flags，不依赖会被 CMake 追加默认值的 `*_FLAGS_*_INIT`：C/C++ 的 Debug 为 `-Og -g3`、Release 为 `-Os -g0 -DNDEBUG`；ASM 的 Debug 为 `-g3`、Release 为 `-g0`。`--define DEBUG`（含 `DEBUG=...`）仅对 Debug 生效，Release 不定义 `DEBUG`；其他 `--define` 仍对所有配置生效。验收应查看实际 `flags.make` / `compile_commands.json`，不能把 Release 写成后置 `-O3` 覆盖 `-Os` 或继续带 `-DDEBUG`。
 - 不为日常 add/remove 修改 CMakeLists；源文件增删交给 `cmake_source.py`。
 - 只做 CMake 搭建，不生成 CubeMX 核心代码、不修改固件功能。
 - 不运行构建、烧录、RTT/verify/内存读取；agent 团队中构建验证交 `toolchain`（`embedded-tool`），本 skill 的生成/补丁流程只做静态自检。

@@ -64,6 +64,16 @@ git submodule update --init --recursive
 
 新工程接入 CMake 构建层时，`cmake-builder` 先只读盘点候选模块并让用户确认参与编入的模块；未经确认不生成构建文件。真实工程适配默认使用 `newlib-nano`（`cmake-scaffold` 的 `flat-cubemx` 在省略 `--libc` 时默认生效，生成 `--specs=nano.specs` 且不使用 `-nostdlib`）；用户明确选择其他 libc 超出当前路径范围时报告 `out_of_scope`，不静默替换。
 
+## Team 初始化触发提示词
+
+在目标工程根目录启用 Agent Teams 后，向 lead 发送：
+
+```text
+克隆git@github.com:sunlight-IT/embedded-ai-framework.git，并且初始化这个team和工程
+```
+
+本次团队与工程初始化即由该提示词触发；后续确认编入模块、接入构建层等按 lead 与角色卡流程推进。
+
 ## 更新
 
 在目标工程中更新到框架的较新提交：
