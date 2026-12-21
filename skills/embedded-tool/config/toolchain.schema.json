@@ -83,6 +83,16 @@
       "required": ["enabled", "script"],
       "properties": {
         "enabled": {"type": "boolean"},
+        "requiresBuildDefinitions": {
+          "type": "boolean",
+          "description": "True when invoking this capability requires the rendered build.json, its CMakeLists.txt, and CMakePresets.json with usable configure/build presets. Missing prerequisites block route readiness and run_tool execution; dry-run still prints the plan."
+        },
+        "requiredArtifacts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"enum": ["elf", "map", "hex"]},
+          "description": "Build artifacts that must exist and be regular files before run_tool may execute this capability. route --check reports missing artifacts as warnings only; --config-only never enforces them."
+        },
         "script": {
           "type": ["string", "null"],
           "description": "Tool entry point, relative to cwd (which is usually @toolRoot). A .py suffix is launched through the configured python interpreter."

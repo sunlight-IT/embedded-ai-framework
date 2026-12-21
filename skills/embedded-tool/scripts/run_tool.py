@@ -57,6 +57,8 @@ def emit(result, as_json):
             print("[run ] failure markers: %s" % ", ".join(result["failureHits"]))
         if result["reason"]:
             print("[run ] reason     : %s" % result["reason"])
+        for blocker in result.get("blocking") or []:
+            print("[run ] blocked by : %s" % blocker)
         print("[run ] output tail:")
         for line in result["outputTail"]:
             print("       %s" % line)
@@ -74,6 +76,23 @@ def terminate_tree(process):
         os.killpg(os.getpgid(process.pid), signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         process.kill()
+
+
+def preflight_blocking(route, cfg, root, values, capability, cap):
+    """Check the selected capability before invoking its underlying script."""
+    readiness = route.assess_build_readiness(cfg, root, [capability])
+    blocking = list(readiness["blocking"])
+    artifacts = values.get("artifacts") or {}
+    for key in cap.get("requiredArtifacts") or []:
+        relative = artifacts.get(key)
+        if not isinstance(relative, str) or not relative.strip():
+            blocking.append("%s: required %s artifact path is not configured" % (capability, key))
+            continue
+        artifact_path = (root / relative).resolve() if not Path(relative).is_absolute() else Path(relative).resolve()
+        if not artifact_path.is_file():
+            blocking.append("%s: required %s artifact is missing: %s" % (
+                capability, key, artifact_path))
+    return blocking
 
 
 def main():
@@ -106,6 +125,7 @@ def main():
         print("[run ] FAILED: %s" % error)
         return 1
     workdir = route.cwd_for(root, cap, cfg.get("toolRoot"))
+    blocking = preflight_blocking(route, cfg, root, values, args.capability, cap)
 
     base = {
         "capability": args.capability,
@@ -119,13 +139,21 @@ def main():
         "reason": "",
         "outputTail": [],
         "warnings": warnings,
+        "blocking": blocking,
     }
 
     if args.dry_run:
         base["success"] = None
-        base["reason"] = "dry-run: command not executed"
+        base["reason"] = "dry-run: command not executed" + (
+            "; prerequisites not ready (see blocking)" if blocking else "")
         emit(base, args.json)
         return 0
+
+    if blocking:
+        base["success"] = False
+        base["reason"] = "preflight blocked: " + "; ".join(blocking)
+        emit(base, args.json)
+        return 1
 
     if cap.get("longRunning") and not (args.timeout or args.yes_long_running):
         base["success"] = False

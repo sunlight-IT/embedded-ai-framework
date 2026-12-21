@@ -9,9 +9,10 @@ python <skill>/scripts/init_project.py --root <工程根> --profile stm32h743-ex
 # 编辑 <工程根>/.embedded-tool/project.json
 python <skill>/scripts/init_project.py --root <工程根>
 python <skill>/scripts/check_portability.py --root <工程根>
+python <skill>/scripts/toolchain_route.py --root <工程根> --check --config-only
 ```
 
-渲染产物含本机绝对路径，换机器后重新执行第 2 条命令。工程需自带 `CMakePresets.json` 与工具链文件。
+渲染产物含本机绝对路径，换机器后重新执行第 2 条命令。`--config-only` 只验证配置层、命令、依赖与产物提示；工程尚需自带 `CMakeLists.txt`、`CMakePresets.json` 与工具链文件，并让默认 `toolchain_route.py --check` 返回 0、`buildReady: true`，才能进入构建。
 
 ## 1. 每次开工
 
@@ -20,19 +21,20 @@ python <skill>/scripts/toolchain_route.py --root <工程根> --check
 python <skill>/scripts/run_tool.py <能力> --root <工程根> --dry-run
 ```
 
-自检输出含配置层、母版路径、每个能力展开后的命令与 cwd、依赖、产物时间戳一致性、已知坑。存在 `error` 时停止；`warning` 逐条说明影响面。
+自检输出含配置层、母版路径、每个能力展开后的命令与 cwd、依赖、产物时间戳一致性、已知坑，以及 `configured` / `buildReady` / `blocking`。默认自检存在 `error` 或 `buildReady: false` 时停止；缺失 `CMakeLists.txt`、`CMakePresets.json`、所需预设或引用工具链文件是构建阻塞，不是环境 warning。只有仅排查配置时才用 `--config-only --check`，其退出 0 不代表可构建。`warning` 逐条说明影响面。
 
 ## 2. 编译
 
-1. `run_tool.py build --root <工程根> --dry-run` 核对命令与 cwd。
-2. 执行；按退出码与产物路径判读。
-3. 切换模式用 `--set mode=Release`，大小写由路由归一化为预设允许值。
-4. 需要检查编译数据库或生成 `.clangd` 时单独跑 `run_tool.py clangd`（`setup` / `check`），两者都不参与构建，**不要**当构建门禁。代码索引用 `run_tool.py codegraph`。
+1. 默认 `toolchain_route.py --check` 先确认 `buildReady: true` 且无 error。
+2. `run_tool.py build --root <工程根> --dry-run` 核对命令、cwd 与空 `blocking`。
+3. 执行；按退出码与产物路径判读。
+4. 切换模式用 `--set mode=Release`，大小写由路由归一化为预设允许值。
+5. 需要检查编译数据库或生成 `.clangd` 时单独跑 `run_tool.py clangd`（`setup` / `check`），两者都不参与构建，**不要**当构建门禁。代码索引用 `run_tool.py codegraph`。
 
 ## 3. 烧录
 
 1. 确认 `probe.defaultAdapter`、`targetConfig`、HEX 产物存在。
-2. `run_tool.py flash --root <工程根> --dry-run`。
+2. `run_tool.py flash --root <工程根> --dry-run`，确认 `blocking` 为空；HEX 缺失会在实际执行前被预检拒绝。
 3. 执行；成功必须同时满足退出码 0 与 `Verified OK` + `Resetting Target`。
 4. 无产物输出；报告探针、后端、烧录文件路径。
 
@@ -61,7 +63,7 @@ python <skill>/scripts/run_tool.py <能力> --root <工程根> --dry-run
 
 ## 7. 失败排查
 
-1. 重跑 `toolchain_route.py --check`，区分配置层、依赖层、产物层问题。
+1. 重跑默认 `toolchain_route.py --check`，先看 `blocking` / `buildReady`，再区分配置层、依赖层、产物层问题；仅排查配置时可加 `--config-only`，但不能据此跳过构建阻塞。
 2. 查 [troubleshooting](troubleshooting.md)。
 3. 涉及工具版本差异时跑 `sync_tools.py --from-project <工程根> --check`。
 

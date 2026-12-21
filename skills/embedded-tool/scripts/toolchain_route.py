@@ -9,6 +9,7 @@ Configuration precedence (later layers override earlier ones):
 
 Usage:
     python toolchain_route.py --root <project> --check
+    python toolchain_route.py --root <project> --check --config-only
     python toolchain_route.py --root <project> --profile stm32h743-example --check
     python toolchain_route.py --root <project> --json
 """
@@ -133,6 +134,13 @@ def validate_config(cfg):
         if not isinstance(cap, dict):
             errors.append("capability %s must be an object" % name)
             continue
+        if "requiresBuildDefinitions" in cap and not isinstance(cap["requiresBuildDefinitions"], bool):
+            errors.append("capability %s requiresBuildDefinitions must be a boolean" % name)
+        required_artifacts = cap.get("requiredArtifacts")
+        if required_artifacts is not None and (
+                not isinstance(required_artifacts, list)
+                or any(item not in ("elf", "map", "hex") for item in required_artifacts)):
+            errors.append("capability %s requiredArtifacts must be a list drawn from elf, map, hex" % name)
         if cap.get("enabled"):
             active.append(name)
             if not cap.get("script"):
@@ -258,6 +266,242 @@ def cwd_for(root, cap, tool_root=None):
     return (root / cwd).resolve()
 
 
+def _config_path(base, value):
+    """Resolve a project/config path; return None for missing or non-string values."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        path = base / path
+    return path.resolve()
+
+
+def _preset_index(data, key, issues):
+    entries = data.get(key, [])
+    if entries is None:
+        entries = []
+    if not isinstance(entries, list):
+        issues.append("build: CMakePresets.json field %r must be a list" % key)
+        return {}
+    result = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) \
+                or not entry["name"].strip():
+            issues.append("build: CMakePresets.json %s[%d] has no string name" % (key, index))
+            continue
+        result[entry["name"]] = entry
+    return result
+
+
+def _effective_configure_preset(name, by_name, stack=None):
+    """Merge inherited configure-preset fields; raise ValueError on malformed links."""
+    stack = [] if stack is None else stack
+    if name in stack:
+        raise ValueError("configure preset inheritance cycle: %s" % " -> ".join(stack + [name]))
+    preset = by_name.get(name)
+    if preset is None:
+        raise ValueError("configure preset %r is not defined" % name)
+    inherits = preset.get("inherits")
+    if inherits is None:
+        parents = []
+    elif isinstance(inherits, str):
+        parents = [inherits]
+    elif isinstance(inherits, list):
+        parents = inherits
+    else:
+        raise ValueError("configure preset %r has invalid inherits" % name)
+    merged = {}
+    for parent in parents:
+        if not isinstance(parent, str) or parent not in by_name:
+            raise ValueError("configure preset %r inherits missing preset %r" % (name, parent))
+        merged = deep_merge(merged, _effective_configure_preset(parent, by_name, stack + [name]))
+    return deep_merge(merged, preset)
+
+
+def _expand_preset_path(value, project_root, preset_name):
+    """Return (path, unresolved) for a CMake preset path value.
+
+    Only macro values that can be resolved without running CMake are expanded.
+    Environment-dependent or unknown macros are reported as unresolved rather
+    than guessed, so callers can surface an explicit warning instead of a
+    false error or false success.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None, False
+    variables = {
+        "sourceDir": project_root.as_posix(),
+        "sourceParentDir": project_root.parent.as_posix(),
+        "sourceDirName": project_root.name,
+        "presetName": preset_name,
+        "fileDir": project_root.as_posix(),
+    }
+    text = value
+    for key, replacement in variables.items():
+        text = text.replace("${%s}" % key, replacement)
+    if re.search(r"\$\{[^{}]+\}|\$(?:penv|env)\{[^{}]+\}", text):
+        return None, True
+    path = Path(text)
+    if not path.is_absolute():
+        path = project_root / path
+    return path.resolve(), False
+
+
+def _inspect_build_definitions(cfg, root):
+    """Check build prerequisites without treating absent build outputs as errors.
+
+    A binaryDir normally does not exist before the first configure, so its
+    absence is only a warning. Missing source-side definitions and missing
+    concrete files referenced by a preset are blocking.
+    """
+    issues, warnings = [], []
+    build_cfg_path = _config_path(root, (cfg.get("configs") or {}).get("build"))
+    if build_cfg_path is None:
+        return ["build: configs.build path is missing from rendered toolchain.json"], warnings
+    if not build_cfg_path.is_file():
+        return ["build: rendered build config not found: %s" % build_cfg_path], warnings
+    try:
+        build_cfg = json.loads(build_cfg_path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        return ["build: rendered build config is invalid: %s (%s)" % (build_cfg_path, error)], warnings
+    if not isinstance(build_cfg, dict):
+        return ["build: rendered build config must be a JSON object: %s" % build_cfg_path], warnings
+
+    paths = build_cfg.get("paths") if isinstance(build_cfg.get("paths"), dict) else {}
+    project_root = _config_path(build_cfg_path.parent, paths.get("project_root")) or root
+    if not project_root.is_dir():
+        issues.append("build: project_root is not a directory: %s" % project_root)
+
+    cmake_lists = _config_path(project_root, paths.get("cmake_lists"))
+    if cmake_lists is None:
+        issues.append("build: paths.cmake_lists is missing in rendered build config: %s" % build_cfg_path)
+    elif not cmake_lists.is_file():
+        issues.append("build: CMakeLists.txt not found: %s" % cmake_lists)
+
+    presets_path = project_root / "CMakePresets.json"
+    presets = None
+    if not presets_path.is_file():
+        issues.append("build: CMakePresets.json not found: %s" % presets_path)
+    else:
+        try:
+            presets = json.loads(presets_path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            issues.append("build: CMakePresets.json is invalid: %s (%s)" % (presets_path, error))
+        else:
+            if not isinstance(presets, dict):
+                issues.append("build: CMakePresets.json must contain a JSON object: %s" % presets_path)
+                presets = None
+
+    modes = cfg.get("modes") or {}
+    allowed = modes.get("allowed")
+    if not isinstance(allowed, list) or not allowed:
+        default_mode = modes.get("default")
+        allowed = [default_mode] if isinstance(default_mode, str) and default_mode else []
+    mappings = (build_cfg.get("cmake") or {}).get("presets")
+    if not isinstance(mappings, dict):
+        issues.append("build: cmake.presets mapping is missing in rendered build config: %s" % build_cfg_path)
+        mappings = {}
+    build_dir_root = _config_path(project_root, paths.get("build_dir"))
+
+    if presets is not None:
+        configure_by_name = _preset_index(presets, "configurePresets", issues)
+        build_by_name = _preset_index(presets, "buildPresets", issues)
+        for mode in allowed:
+            preset_name = mappings.get(mode)
+            if not isinstance(preset_name, str) or not preset_name.strip():
+                issues.append("build: no CMake preset mapping for mode %s" % mode)
+                continue
+            configure_preset = configure_by_name.get(preset_name)
+            if configure_preset is None:
+                issues.append("build: configure preset %r missing in CMakePresets.json for mode %s" % (
+                    preset_name, mode))
+            else:
+                if configure_preset.get("hidden") is True:
+                    issues.append("build: configure preset %r is hidden and cannot be selected for mode %s" % (
+                        preset_name, mode))
+                try:
+                    effective = _effective_configure_preset(preset_name, configure_by_name)
+                except ValueError as error:
+                    issues.append("build: configure preset %r is invalid: %s" % (preset_name, error))
+                else:
+                    toolchain = effective.get("toolchainFile")
+                    cache_vars = effective.get("cacheVariables")
+                    if toolchain is None and isinstance(cache_vars, dict):
+                        toolchain = cache_vars.get("CMAKE_TOOLCHAIN_FILE")
+                    if isinstance(toolchain, str) and toolchain.strip():
+                        toolchain_path, unresolved = _expand_preset_path(
+                            toolchain, project_root, preset_name)
+                        if unresolved:
+                            warnings.append(
+                                "build: cannot statically verify toolchain file for preset %r: %s" % (
+                                    preset_name, toolchain))
+                        elif not toolchain_path.is_file():
+                            issues.append("build: toolchain file not found for preset %r: %s" % (
+                                preset_name, toolchain_path))
+                    elif toolchain is not None and not isinstance(toolchain, str):
+                        issues.append("build: toolchain file for preset %r is not a string" % preset_name)
+                    else:
+                        warnings.append(
+                            "build: configure preset %r declares no toolchainFile/CMAKE_TOOLCHAIN_FILE; "
+                            "toolchain is not verified statically" % preset_name)
+
+                    binary_dir = effective.get("binaryDir")
+                    if binary_dir is not None and not isinstance(binary_dir, str):
+                        issues.append("build: binaryDir for preset %r is not a string" % preset_name)
+                    elif isinstance(binary_dir, str) and binary_dir.strip():
+                        binary_path, unresolved = _expand_preset_path(binary_dir, project_root, preset_name)
+                        if unresolved:
+                            warnings.append(
+                                "build: cannot statically verify binaryDir for preset %r: %s" % (
+                                    preset_name, binary_dir))
+                        else:
+                            if binary_path.exists() and not binary_path.is_dir():
+                                issues.append("build: binaryDir for preset %r exists but is not a directory: %s" % (
+                                    preset_name, binary_path))
+                            elif not binary_path.exists():
+                                warnings.append(
+                                    "build: binaryDir for preset %r does not exist yet (configure creates it): %s" % (
+                                        preset_name, binary_path))
+                            expected = (build_dir_root / mode).resolve() if build_dir_root else None
+                            if expected is not None and binary_path != expected:
+                                warnings.append(
+                                    "build: binaryDir for preset %r is %s, while build_dir/%s is %s" % (
+                                        preset_name, binary_path, mode, expected))
+                    else:
+                        warnings.append(
+                            "build: configure preset %r declares no binaryDir; build output location "
+                            "is not verified" % preset_name)
+
+            build_preset = build_by_name.get(preset_name)
+            if build_preset is None:
+                issues.append("build: build preset %r missing in CMakePresets.json for mode %s" % (
+                    preset_name, mode))
+            elif build_preset.get("hidden") is True:
+                issues.append("build: build preset %r is hidden and cannot be selected for mode %s" % (
+                    preset_name, mode))
+
+    return issues, warnings
+
+
+def assess_build_readiness(cfg, root, names=None):
+    """Return build-readiness blockers for enabled build-dependent capabilities."""
+    caps = cfg.get("capabilities") or {}
+    relevant = [
+        name for name, cap in caps.items()
+        if isinstance(cap, dict) and cap.get("enabled")
+        and cap.get("requiresBuildDefinitions")
+        and (names is None or name in names)
+    ]
+    if not relevant:
+        return {"applicable": False, "capabilities": [], "blocking": [], "warnings": []}
+    blocking, warnings = _inspect_build_definitions(cfg, root)
+    return {
+        "applicable": True,
+        "capabilities": relevant,
+        "blocking": blocking,
+        "warnings": warnings,
+    }
+
+
 def probe_dependency(item, root, python_exe=None):
     name = item.get("name", "")
     kind = item.get("kind", "executable")
@@ -303,7 +547,7 @@ def probe_dependency(item, root, python_exe=None):
     }
 
 
-def collect_report(cfg, layers, root, overrides=None):
+def collect_report(cfg, layers, root, overrides=None, config_only=False):
     errors, warnings = validate_config(cfg)
     caps = cfg.get("capabilities") or {}
     capabilities = []
@@ -374,6 +618,13 @@ def collect_report(cfg, layers, root, overrides=None):
     if "elf" in stamps and "map" in stamps and abs(stamps["elf"] - stamps["map"]) > 120:
         warnings.append("ELF and MAP timestamps differ by more than 120s; they may come from different builds")
 
+    readiness = assess_build_readiness(cfg, root)
+    warnings.extend(readiness["warnings"])
+    blocking = readiness["blocking"]
+    if not config_only:
+        errors.extend(blocking)
+    configured = any(
+        isinstance(cap, dict) and bool(cap.get("enabled")) for cap in caps.values())
     return {
         "root": str(root),
         "toolRoot": cfg.get("toolRoot"),
@@ -381,6 +632,11 @@ def collect_report(cfg, layers, root, overrides=None):
         "capabilities": capabilities,
         "dependencies": dependencies,
         "artifacts": artifacts,
+        "configured": configured,
+        "configOnly": bool(config_only),
+        "buildReady": (not blocking) if readiness["applicable"] else None,
+        "buildCapabilities": readiness["capabilities"],
+        "blocking": blocking,
         "errors": errors,
         "warnings": warnings,
     }
@@ -420,8 +676,16 @@ def print_report(report, verbose=False):
     print("")
     for warning in report["warnings"]:
         print("[warn] %s" % warning)
+    if report.get("configOnly"):
+        for blocker in report.get("blocking") or []:
+            print("[block] %s" % blocker)
     for error in report["errors"]:
         print("[err ] %s" % error)
+    if report.get("buildReady") is not None:
+        if report["buildReady"]:
+            print("[build] ready: yes")
+        else:
+            print("[build] ready: no (%d blocking prerequisite(s))" % len(report.get("blocking") or []))
     print("[route] %d error(s), %d warning(s)" % (len(report["errors"]), len(report["warnings"])))
 
 
@@ -432,6 +696,11 @@ def main():
     parser.add_argument("--config", default=None, help="Highest-priority config override")
     parser.add_argument("--profile", default=None, help="Name in config/profiles/ or a path to a JSON profile")
     parser.add_argument("--check", action="store_true", help="Print resolved commands and known caveats")
+    parser.add_argument(
+        "--config-only", action="store_true", dest="config_only",
+        help="Validate capability configuration, command expansion, dependencies and artifact hints "
+             "without enforcing build-definition readiness",
+    )
     parser.add_argument("--json", action="store_true", help="Emit machine-readable report")
     parser.add_argument("--set", action="append", default=[], dest="overrides", metavar="KEY=VALUE")
     args = parser.parse_args()
@@ -441,7 +710,7 @@ def main():
         cli_root = Path(args.root)
         cfg, layers = resolve_config(cli_root, args.config, args.profile)
         root = effective_root(cli_root, cfg)
-        report = collect_report(cfg, layers, root, overrides)
+        report = collect_report(cfg, layers, root, overrides, config_only=args.config_only)
     except ConfigError as error:
         print("[route] FAILED: %s" % error)
         return 1

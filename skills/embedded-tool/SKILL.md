@@ -3,7 +3,7 @@ name: embedded-tool
 description: 在任意嵌入式固件工程中调度构建、烧录、验证、调试日志采集、目标内存读取，以及独立的 clangd / codegraph 索引工具。自带一套完整 host 工具母版，通过声明式工程清单适配不同项目与芯片。当用户要求编译固件、下载程序、执行 build-flash-verify 流程、读取目标变量或寄存器、分析 RTT 日志、更新 .clangd 或代码索引、排查工具链环境，或需要为新工程与新芯片接入工具链时使用。不修改固件。
 description_en: Drive build, flash, verify, RTT capture, target memory reads and standalone clangd/codegraph index tools for any embedded firmware project using a bundled portable toolchain and a declarative project manifest.
 allowed-tools: Read, Glob, Grep, Bash, Edit, Write, AskUserQuestion
-version: "2.6.0"
+version: "2.6.1"
 agent_created: true
 ---
 
@@ -41,11 +41,11 @@ agent_created: true
 | 路径 | 角色 |
 |---|---|
 | `assets/tool/` | 工具母版：38 个文本文件、约 600 KB，运行时**不加载进上下文**，直接执行；`clangd/`、`codegraph/` 为独立工具目录 |
-| `config/defaults.json` | 能力层：每个工具的脚本、cwd、参数、成功标记、退出码语义、依赖（固定，不含项目信息） |
+| `config/defaults.json` | 能力层：每个工具的脚本、cwd、参数、成功标记、退出码语义、构建就绪标记、所需产物、依赖（固定，不含项目信息） |
 | `config/templates/*.json.tpl` | 7 份工具配置模板，`{@token}` 由渲染器替换 |
 | `config/profiles/*.project.json` | 可复制的工程清单示例 |
 | `scripts/init_project.py` | 把工程清单渲染成 8 份绝对路径配置 |
-| `scripts/toolchain_route.py` | 配置合并、命令展开、依赖与产物自检 |
+| `scripts/toolchain_route.py` | 配置合并、命令展开、构建就绪、依赖与产物自检 |
 | `scripts/run_tool.py` | 执行单个能力、三重判据、透传退出码 |
 | `scripts/sync_tools.py` | 母版与工程 `tool/` 的双向同步与漂移检查 |
 | `scripts/check_portability.py` | 报告源码内不可配置的项目锚点 |
@@ -56,7 +56,7 @@ agent_created: true
 
 ## 硬约束
 
-1. 先探测，后执行：开工先跑路由自检；存在 `error` 时停止并报告，不要用跑不通的配置硬跑。
+1. 先探测，后执行：开工先跑路由自检；存在 `error` 时停止并报告，不要用跑不通的配置硬跑。`--config-only --check` 只验证配置、命令、依赖和产物提示，不代表工程可构建；正常执行前必须默认自检通过（`buildReady: true`）。
 2. 先展示计划：对任何会改变目标板状态的动作，先用 `--dry-run` 打印展开后的命令，确认后再执行。
 3. 不修改工具母版以适配项目：换项目只编辑 `<工程>/.embedded-tool/project.json` 并重新渲染；确需改源码时，先评估并用 `sync_tools.py` 同步，避免母版与工程副本静默漂移。
 4. 不猜测配置：缺失的路径、端口、profile、标记由工程清单或用户提供，禁止凭经验补全。
@@ -76,7 +76,7 @@ python "<skill_dir>/scripts/init_project.py" --root <工程根> --profile stm32h
 python "<skill_dir>/scripts/init_project.py" --root <工程根>
 ```
 
-已有清单可直接指定：`init_project.py --root <工程根> --project <路径>/project.json`。用 `--check` 可只预览将生成的 8 份配置。
+已有清单可直接指定：`init_project.py --root <工程根> --project <路径>/project.json`。用 `--check` 可只预览将生成的 8 份配置；对尚无 `.embedded-tool/project.json` 的新工程，`--check --profile <示例>` 会在内存中读取示例清单，退出 0 且不写任何文件。
 
 第二步，路由自检（只读，不启动任何工具）：
 
@@ -85,6 +85,10 @@ python "<skill_dir>/scripts/toolchain_route.py" --root <工程根> --check
 ```
 
 输出含命中的配置层、母版路径、每个能力展开后的命令与 cwd、依赖探测、产物一致性、已知坑。`warning` 逐条说明影响面；必需依赖缺失只影响其 `appliesTo` 覆盖的能力。
+
+默认自检同时检查启用的构建相关能力：`build` / `clangd` / `verify` 要求渲染的 build 配置、`CMakeLists.txt`、`CMakePresets.json` 及所用预设引用的工具链文件存在且可解析。缺失时列出 `blocking` 并以非零退出码失败，JSON 同时给出 `configured`、`buildReady`、`blocking`。`buildReady: true` 只表示静态前置条件满足，不表示已经编译或产物存在。
+
+工程尚未接入构建定义时，可显式使用 `toolchain_route.py --root <工程根> --check --config-only` 仅检查配置层、命令展开、依赖与产物提示；它退出 0 也不代表工程已经可构建。
 
 第三步，展开并执行命令：
 
@@ -134,6 +138,7 @@ python "<skill_dir>/scripts/run_tool.py" <能力名> --root <工程根> --set mo
 - 退出码为 0 但标记未命中时，脚本返回 2 并列出缺失标记；不得据此宣称成功。
 - 长驻阶段被超时终止属预期结束方式，须结合输出尾段判断采集是否有效。
 - 退出码语义按能力的 `exitCodeMeanings` 解读，不同能力含义不同。
+- `run_tool.py` 执行前对当前能力做预检：缺少构建定义或必需产物时返回 1，`reason` 以 `preflight blocked` 开头且不启动工具（`outputTail` 为空）。`--dry-run` 仍返回 0 展示命令，但会在 `blocking` 中列出未满足项，不能据此执行。
 
 ## 换项目 / 换芯片
 
@@ -145,7 +150,7 @@ python "<skill_dir>/scripts/run_tool.py" <能力名> --root <工程根> --set mo
 
 每次执行后按能力分档报告：执行了什么命令、cwd、退出码、成功/失败判据命中情况、产物路径、未解决的警告。硬件相关结论必须区分「命令执行成功」与「板上行为已验证」。
 
-最小验收：路由自检无 error（环境缺依赖如实声明）、`--dry-run` 计划与预期一致、`git diff --check` 通过。主机测试与分档口径见 [acceptance](references/acceptance.md)。
+最小验收分三档：`--config-only --check` 无 error，证明配置、脚本与依赖可用；默认 `--check` 为 `buildReady: true` 且无 error，证明构建静态前置条件就绪；`--dry-run` 计划与预期一致且 `blocking` 为空。环境缺依赖如实声明，`buildReady: true` 不等于构建产物已存在或板上已验证。主机测试与分档口径见 [acceptance](references/acceptance.md)。
 
 ## 维护与日志
 

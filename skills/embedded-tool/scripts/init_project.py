@@ -313,6 +313,7 @@ def main():
         if not ASSET_TOOL_DIR.is_dir():
             raise RenderError("Bundled tool assets are missing: %s" % ASSET_TOOL_DIR)
 
+        raw = None
         project_file = Path(args.project).resolve() if args.project else root / DEFAULT_PROJECT_FILE
         if args.profile:
             source = Path(args.profile)
@@ -320,18 +321,23 @@ def main():
                 name = args.profile if args.profile.endswith(".json") else args.profile + ".project.json"
                 source = PROFILE_DIR / name
             project_file = root / DEFAULT_PROJECT_FILE
-            if project_file.is_file() and not args.force and not args.check:
+            if project_file.is_file() and not args.force:
                 print("[init] keeping existing %s (use --force to replace)" % project_file)
+            elif args.check:
+                # Preview the copy in memory: a fresh project has no on-disk
+                # manifest for the renderer to load, and --check must stay
+                # byte-for-byte read-only.
+                raw = load_json(source)
+                print("[init] would copy manifest from %s -> %s" % (source.name, project_file))
             else:
-                if not args.check:
-                    project_file.parent.mkdir(parents=True, exist_ok=True)
-                    project_file.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
-                print("[init] %s manifest from %s -> %s" % (
-                    "would copy" if args.check else "copied", source.name, project_file))
+                project_file.parent.mkdir(parents=True, exist_ok=True)
+                project_file.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+                print("[init] copied manifest from %s -> %s" % (source.name, project_file))
 
-        if not project_file.is_file():
-            raise RenderError("Adaptation manifest not found: %s (pass --profile to create one)" % project_file)
-        raw = load_json(project_file)
+        if raw is None:
+            if not project_file.is_file():
+                raise RenderError("Adaptation manifest not found: %s (pass --profile to create one)" % project_file)
+            raw = load_json(project_file)
         if raw.get("schemaVersion") != 1:
             raise RenderError("project.json schemaVersion must be 1")
 

@@ -7,8 +7,9 @@
 | 层 | 检查 | 是否需要硬件 |
 |---|---|---|
 | 资产完整性 | 母版与源 `tool/` 文本字节一致、无 `__pycache__` | 否 |
-| 渲染层 | `init_project.py --check` 生成 8 份合法 JSON，全为绝对路径 | 否 |
-| 调度层 | `toolchain_route.py --check` 命令展开、cwd、配置优先级正确 | 否 |
+| 渲染层 | `init_project.py --check` 预览 8 份合法 JSON；新工程无既有清单时配合 `--profile` 仍退出 0 且零写入 | 否 |
+| 配置/调度层 | `toolchain_route.py --check --config-only`：配置合并、命令展开、cwd、依赖与产物提示正确；不要求构建定义 | 否 |
+| 构建就绪 | 默认 `toolchain_route.py --check`：`buildReady: true`、`blocking: []`、无 error，即 CMakeLists、CMakePresets、所需预设与引用的工具链文件满足静态前置条件 | 否 |
 | 执行层 | `run_tool.py --dry-run` 与 `verify.py --dry-run` 计划一致 | 否 |
 | 环境层 | 依赖探测、产物存在性与时间戳一致性 | 否 |
 | 构建层 | clean Debug build、产物 `.elf/.hex/.map` | 否（需工具链） |
@@ -28,7 +29,9 @@ python "$SC/package_skill.py" "$S" "$S/.."
 
 python -B "$S/scripts/init_project.py" --root "$R" --check
 python -B "$S/scripts/init_project.py" --root "$R"
+python -B "$S/scripts/toolchain_route.py" --root "$R" --check --config-only
 python -B "$S/scripts/toolchain_route.py" --root "$R" --check
+python -B -m unittest discover -s "$S/tests" -p "test_*.py" -v
 python -B "$S/scripts/run_tool.py" build --root "$R" --dry-run
 python -B "$S/scripts/run_tool.py" clangd --root "$R" --dry-run
 python -B "$S/scripts/run_tool.py" codegraph --root "$R" --dry-run
@@ -73,7 +76,7 @@ cwd ：<assets/tool 绝对路径，或工程根>
 
 ## 首次接入新工程的额外要求
 
-1. 确认新工程提供 `CMakePresets.json` 与工具链文件。
-2. `run_tool.py build --dry-run` 后做一次真实 clean Debug build。
+1. 确认新工程提供 `CMakeLists.txt`、`CMakePresets.json` 与工具链文件；可用 `--check --config-only` 单独检查配置层，但不能据此宣称可构建。
+2. 默认 `toolchain_route.py --check` 必须在构建前返回 0 且 `buildReady: true`；`run_tool.py build --dry-run` 的 `blocking` 必须为空，再做一次真实 clean Debug build。缺少构建定义或必需产物时，实际执行会被预检拒绝，不能绕过。
 3. 烧录与在线读取分别做硬件确认；迁移类任务另需 HAL 基线 A/B。
 4. 记录本次接入使用了哪些源码锚点豁免（例如禁用 `dma_layout`、保留探针白名单），写入该工程自身的配置说明（如 `.embedded-tool/README.md`）；这是工程事实，不写 skill 日志。

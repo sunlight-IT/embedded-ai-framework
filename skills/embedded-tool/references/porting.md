@@ -22,7 +22,7 @@ python <skill>/scripts/check_portability.py --json
 | RTT TCP 端口、通道、日志文件名、捕获关键字 | `rtt.tcpPort` / `channels` / `logFile` / `capture` |
 | 链接脚本、内存区域、命名读取任务 | `memory.*` 与 `paths.linkerScript` |
 
-改完重新渲染：`init_project.py --root <工程根>`，然后 `toolchain_route.py --check`。
+改完重新渲染：`init_project.py --root <工程根>`，然后先跑 `toolchain_route.py --check --config-only` 核对配置层；构建定义就绪后再跑默认 `toolchain_route.py --check`，要求 `buildReady: true`、无 error。
 
 **外部契约**：`build.py` 的 `cmake --preset` 要求目标工程自带 `CMakePresets.json` 与 `cmake/<toolchain>.cmake`。母版不提供这两个文件，接入新工程时必须确认。
 
@@ -45,7 +45,7 @@ python <skill>/scripts/check_portability.py --json
 
 1. 复制示例清单：`init_project.py --root <新工程> --profile stm32h743-example`。
 2. 编辑清单，覆盖第一节全部字段；把 `$include` 从 `@asset/...` 换成新工程自己的 clangd 编译标志 / memory profile 文件。
-3. 重新渲染并跑 `toolchain_route.py --check`，确认各能力的命令、`cwd`、产物路径都指向新工程。
+3. 重新渲染并跑 `toolchain_route.py --check --config-only`，确认各能力的命令、`cwd`、产物路径都指向新工程；再补齐 `CMakeLists.txt`、`CMakePresets.json` 与工具链文件，默认 `toolchain_route.py --check` 必须 `buildReady: true`、`blocking: []`，缺失时不能宣称可构建。
 4. 跑 `check_portability.py`，逐条判断第二节锚点是否影响当前任务：
    - 不用 `dma_layout` → 无需动 `check_dma_layout.py`；
    - 探针在白名单内 → 无需动 `memory.py`。

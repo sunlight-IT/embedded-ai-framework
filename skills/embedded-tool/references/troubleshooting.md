@@ -1,10 +1,13 @@
 # 排障
 
-按**现象**组织。先跑 `toolchain_route.py --root <工程根> --check` 区分配置层、依赖层、产物层，再查下表。所有具体路径以渲染产物与 `project.json` 为准。
+按**现象**组织。先跑 `toolchain_route.py --root <工程根> --check` 区分构建就绪、配置层、依赖层、产物层；若工程尚未接入构建定义，配置阶段可用 `--check --config-only` 隔离排除构建就绪项，再查下表。所有具体路径以渲染产物与 `project.json` 为准。
 
 | 现象 | 根因类别 | 处置 |
 |---|---|---|
 | 自检报 `unbound`、所有能力 disabled | 未运行 `init_project.py`，工程层缺失 | 先 `--profile` 复制示例清单并渲染，生成 `<工程>/.embedded-tool/toolchain.json` |
+| 默认自检报 `buildReady: false` / `[err] build: ...` | 缺少 `CMakeLists.txt`、`CMakePresets.json`、所需 configure/build preset，或预设引用的工具链文件缺失 | 默认自检失败是真实构建阻塞；用 `--config-only` 只排查配置层，不能把配置自检通过当可构建。补齐并确认构建定义后再跑默认自检 |
+| `--dry-run` 退出 0 但 `blocking` 非空 | 预检只展示计划，未满足项尚未修复 | 先消除 `blocking`；此时直接执行会被 `run_tool.py` 以 `preflight blocked` 拒绝（退出 1），不会启动底层脚本 |
+| `init_project.py --check --profile <示例>` 报清单不存在 | v2.6.1 已修复：预览应在内存读取示例；若仍出现，核对实际脚本版本 | 升级 embedded-tool；预览应退出 0、`would write 8 config file(s)` 且不创建 `.embedded-tool/` |
 | `missing-script` | `toolRoot` 指错，或母版 `assets/tool/` 不完整 | 核对 `toolchain.json` 的 `toolRoot`；用 `sync_tools.py --to-project --check` 检查母版完整性 |
 | 配置里路径指向 skill 内部而非工程 | 手工编辑了渲染产物，或用了母版原始 JSON 的 `../..` | 改 `project.json` 后重新渲染；不要编辑渲染产物 |
 | `build.py` 找不到 `CMakeLists.txt` | `paths.cmakeLists` 错，或工程缺 `CMakePresets.json` / 工具链文件 | 核对清单路径；确认工程自带 `CMakePresets.json` 与 `cmake/<toolchain>.cmake` |
@@ -28,9 +31,9 @@
 
 ## 定位顺序
 
-1. `init_project.py --check`：确认清单、模板、`$include` 引用可解析。
-2. `toolchain_route.py --check`：确认配置合并、命令展开、cwd、依赖、产物。
-3. `run_tool.py <能力> --dry-run`：确认单条命令与参数。
+1. `init_project.py --check`（新工程可加 `--profile <示例>`）：确认清单、模板、`$include` 引用可解析且零写入。
+2. `toolchain_route.py --check --config-only`：先确认配置合并、命令展开、cwd、依赖、产物提示；再跑默认 `toolchain_route.py --check` 确认 `buildReady: true`、`blocking: []`。
+3. `run_tool.py <能力> --dry-run`：确认单条命令、参数与空 `blocking`；非空时先修前置条件，实际执行会被预检拒绝。
 4. 母版工具自身的 `--dry-run`（`verify.py` 支持）或直接看工具输出。
 5. `check_portability.py`：确认是否为源码锚点导致的芯片差异。
 

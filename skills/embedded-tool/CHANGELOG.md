@@ -11,6 +11,23 @@
 这使日志与 skill 文件同步，而不是依赖记忆。v1.0.0 / v2.0.0 / v2.1.0 当时尚无 manifest
 机制，故不填哈希；v2.1.0 版本号为事后补记。
 
+## v2.6.1 — 2026-12-21 — 修复新工程预览失败、路由自检假通过，增加构建与产物预检
+
+- Goal: 修复本次 H743 工程接入暴露的两个语义缺陷：新工程无法只读预览 `init_project.py --check --profile`；缺少 `CMakeLists.txt`、`CMakePresets.json` 的工程仍被 `toolchain_route.py --check` 报为 0 error，且 `run_tool.py` 会直接启动底层脚本后才发现缺文件。
+- Changed:
+  - `scripts/init_project.py`：`--profile --check` 直接从 profile 在内存加载清单，不再要求磁盘已有 `project.json`，零写入；无 `--force` 且已有工程清单时预览与实际执行都报告 `keeping existing`，`--force --check` 才报告 `would copy`。
+  - `config/defaults.json`、`config/toolchain.schema.json`：能力新增 `requiresBuildDefinitions` 与 `requiredArtifacts`。`build` / `clangd` / `verify` / 启用后的 `dma_layout` 依赖构建静态前置；`flash` 要求 `hex`，`rtt` 要求 `elf`，`memory` 要求 `elf`+`map`；`codegraph` 保持独立。
+  - `scripts/toolchain_route.py`：默认自检解析 `configs.build` 指向的渲染 `build.json` 与 `CMakePresets.json`，检查 `CMakeLists.txt`、各允许模式的 configure/build preset、隐藏状态、继承解析、引用的 `toolchainFile`/`CMAKE_TOOLCHAIN_FILE`、`binaryDir` 类型；缺失构成 `blocking` 与 error，退出 1。新增 `--config-only` 仅验证配置层/命令/依赖/产物提示，保留但不计入 `blocking`/`buildReady`。JSON 新增 `configured`、`configOnly`、`buildReady`、`buildCapabilities`、`blocking`；未绑定工程保持 `configured:false`、`buildReady:null`。
+  - `scripts/run_tool.py`：实际执行前按所选能力运行构建预检并检查 `requiredArtifacts`，不满足返回 1 且不启动底层脚本；`--dry-run` 仍返回 0 展示计划，但在 `blocking` 列出未满足项。`emit` 输出逐条阻塞原因。
+  - `SKILL.md` 与 `references/`（configuration、acceptance、workflows、troubleshooting、porting）：明确配置自检、构建就绪、实际执行三档；文档中的过时无条件 `--check` 用法按场景区分，补充 `--config-only`、JSON 字段与产物预检语义。
+  - 新增 `tests/test_project_init_and_route.py`：12 项回归覆盖预览零写入/保留既有清单、元数据声明与畸形校验、未绑定状态、config-only 与默认路由分流、完整构建定义通过、缺工具链文件失败、`run_tool` 预检拒绝及 dry-run 展示。
+- Verified:
+  - `python -B -X utf8 -m unittest discover -s skills/embedded-tool/tests -p test_project_init_and_route.py -v`：12 项全部通过（改实现前确认红：8 failures + 2 errors；追加畸形元数据用例先红后绿）。
+  - 真实当前工程：默认 `toolchain_route.py --root <工程> --check` exit 1，2 errors（缺 `CMakeLists.txt`、`CMakePresets.json`），3 个缺产物 warning；`--check --config-only` exit 0 且仍输出两项 `[block]`；`run_tool.py build --dry-run` exit 0 且 `blockingCount=2`；`run_tool.py build` 实际执行被 `preflight blocked` 拒绝（exit 1、`outputTail=[]`，未启动 build.py）。
+  - 全量脚本 AST 解析、`defaults.json`/`toolchain.schema.json` JSON 解析通过；`check_skill_log.py` 与 `git diff --check` 通过（见提交校验）。
+- Open: 本次只修 embedded-tool 的预览、就绪判定与运行前预检，不修改工程源码、CMake 业务配置或工具资产；当前工程仍因缺构建定义不可构建。预置的 `$env{}`/未知 CMake 宏无法静态解析时只给明确 warning，不伪造路径结论；`binaryDir` 在首次 configure 前不存在属于正常 warning。构建真实可执行性仍需后续 `cmake-scaffold` 修复。
+- manifest: `b549d610a094730e`
+
 ## v2.6.0 — 2026-12-14 — 剥离 clangd / codegraph 出 build，改为 embedded-tool 内两个独立能力
 
 - Goal: `clangd-setup` / `clangd-check` / `codegraph` 原先是 `build/build.py` 的子命令，
