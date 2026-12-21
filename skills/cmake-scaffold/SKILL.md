@@ -3,7 +3,7 @@ name: cmake-scaffold
 description: 当需要为 STM32/Cortex-M 工程搭建或修复 CMake 骨架（无 CMake 的最小骨架、已有 CMake/CubeMX 工程首次适配 workbench_sources.cmake 源清单、判断 CubeMX/自己/独立测试三类 CMakeLists 的归属）时使用；首版不支持 Keil/EIDE/Makefile 转换；不用于日常源文件增删。
 description_en: Use when scaffolding or repairing CMake for an STM32/Cortex-M project (new skeleton, first-time adaptation of an existing CMake/CubeMX project to workbench_sources.cmake, or deciding CMake layer ownership); Keil/EIDE/Makefile conversion is out of scope for the first version; not for routine source add/remove.
 allowed-tools: Read, Glob, Grep, Bash, Edit, Write, AskUserQuestion
-version: "0.3.0"
+version: "0.3.1"
 agent_created: true
 ---
 
@@ -50,7 +50,7 @@ agent_created: true
 
    `detect`/`plan` 只读；plan JSON 保存到工程根之外的临时文件；`apply` 重新校验 `planId`、输入依赖哈希、受保护路径后才会写入。
 3. 根据 `state` / `status` 处理：
-   - `no_cmake`（S1）：首版只支持与 `assets/minimal` 模板兼容的 Cortex-M7 / arm-none-eabi / hard-float 配置；缺 MCU/工具链/启动文件/链接脚本等先问，不猜。不得覆盖已有 `source/main.c`/启动/链接文件；模板缺失的启动/链接文件必须在计划 `allowedWrites` 中并经确认；启动/链接文件不得自动进入 `workbench_sources.cmake`。
+   - `no_cmake`（S1）：首版只支持与 `assets/minimal` 模板兼容的 Cortex-M7 / arm-none-eabi / hard-float 配置；缺 MCU/工具链/启动文件/链接脚本等先问，不猜。`target` 仅接受安全 CMake 名称（字母/数字/`_`/`.`/`+`/`-`，字母或下划线开头），并渲染到 `project(<target>)`、`add_executable(<target>)`、源清单及 ELF/HEX/BIN/MAP 名，不再固定为 `app`。不得覆盖已有 `source/main.c`/启动/链接文件；模板缺失的启动/链接文件必须在计划 `allowedWrites` 中并经确认；启动/链接文件不得自动进入 `workbench_sources.cmake`。
    - `existing_cmake`（S2）：已有 CMake 为权威。必须完成源清单所有权切换（移除原 target 源枚举、保留非源配置、在 target 创建后 include manifest），或对 CubeMX 生成层新增/适配自有 `Usr` 层；不能证明安全时返回 `ambiguous` / `needs_manual` 且零写入；不迁移已有 `target_include_directories`。
    - `unsupported` / `out_of_scope`：仅报告 Keil/EIDE/Makefile 不支持，不创建或修改文件；`ambiguous` 只报告待确认项。
 4. 写入只通过 `apply --plan <plan.json>`；已有 `cmake-source.json` 是权威，不静默重写；已有权威生成器拥有的 manifest 可按计划重渲染并记录哈希，手改/非权威 manifest 不覆盖；禁止计划外覆盖。
@@ -61,7 +61,7 @@ agent_created: true
 
 | 路径 | 用途 |
 |---|---|
-| `assets/minimal/` | 无 CubeMX 时的纯最小 Cortex-M7 骨架（CMakeLists、Presets、工具链、startup、linker、main.c、初始源清单）；仅首版模板兼容配置可用 |
+| `assets/minimal/` | 无 CubeMX 时的纯最小 Cortex-M7 骨架：完整同步工作台 `templates/cortex-m7-minimal/`（含 `template.json`、`workbench.json`、`tool/build.py`、`cmake-source.json`、`obj/`、`source/`，共 11 文件）；仅首版模板兼容配置可用 |
 | `assets/overlay/` | CubeMX 工程上叠加自己的层：`cmake-source.json`、`Usr/CMakeLists.txt` 模板 |
 | `scripts/cmake_source.py` | 权威源清单后端同步副本；配置使用 `sourceRoots`（非空列表）与 `includeVisibility`，旧单数 `sourceRoot` 仅兼容读取；若目标工程已有权威版本，优先使用工程版本 |
 | `scripts/cmake_bootstrap.py` | 共享 `detect` / `plan` / `apply` 后端同步副本（与工作台同源）；用于 S1/S2/CubeMX 首次建立或适配，不用于日常 add/remove |
@@ -74,6 +74,8 @@ agent_created: true
 - 不把 `source/main.c`、`source/core`、`source/stm_hal_ll` 加入 `usr` 清单；`main.c` 应留在 CubeMX 层。
 - 不把 host/onchip 测试加入固件清单，也不把测试工程作为固件 CMake 子目录。
 - 缺少 MCU、工具链、启动文件、链接脚本或目标名时先询问，不凭目录结构猜。
+- 模板资产缺失、不可读或目标路径已被非普通文件占用时按 `needs_manual` 零写入报告，不泄漏 traceback、不生成半成品。打包副本的 `assets/minimal/` 必须与工作台模板全集一致；`cmake_bootstrap.py` 先找工作台 `templates/cortex-m7-minimal/`，再回退打包布局 `assets/minimal/`。
+- S1 构建产物位于 `obj/build/<mode>/<target>.elf|.hex|.bin|.map`。接入 `embedded-tool` 时，`.embedded-tool/project.json` 的 `paths.cmakeLists`（`obj/CMakeLists.txt`）、`paths.buildDir` 与各模式 `artifacts` 必须显式对齐这些路径，不能用根级 `CMakeLists.txt` 或 `build/` 的默认假设替代。
 - 不为日常 add/remove 修改 CMakeLists；源文件增删交给 `cmake_source.py`。
 - 只做 CMake 搭建，不生成 CubeMX 核心代码、不修改固件功能。
 - 不运行构建、烧录、RTT/verify/内存读取；agent 团队中构建验证交 `toolchain`（`embedded-tool`），本 skill 的生成/补丁流程只做静态自检。

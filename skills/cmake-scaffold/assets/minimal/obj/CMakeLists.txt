@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE "Debug")
 endif()
 
-project(embedded_app C ASM)
+project(app C ASM)
 
 add_executable(app)
 target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/startup.c")

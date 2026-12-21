@@ -23,7 +23,22 @@ import cmake_source  # noqa: E402
 
 TOOL_NAME = "cmake_bootstrap.py"
 GENERATOR_VERSION = "1"
-TEMPLATE_ROOT = Path(__file__).resolve().parent.parent / "templates" / "cortex-m7-minimal"
+_PROJECT_BASE = Path(__file__).resolve().parent.parent
+
+
+def _resolve_template_root(base: Path | None = None) -> Path:
+    """Locate the minimal template in the workbench or packaged skill layout."""
+    base = base or _PROJECT_BASE
+    canonical = base / "templates" / "cortex-m7-minimal"
+    if canonical.is_dir():
+        return canonical
+    packaged = base / "assets" / "minimal"
+    if packaged.is_dir():
+        return packaged
+    return canonical if canonical.exists() else packaged
+
+
+TEMPLATE_ROOT = _resolve_template_root()
 SKIP_DIRS = {
     ".git",
     ".hg",
@@ -773,15 +788,40 @@ def options_from_plan(plan: dict[str, Any]) -> Options:
 
 
 def _template_file(rel: str) -> str:
-    return _read_text(TEMPLATE_ROOT / rel)
+    path = TEMPLATE_ROOT / rel
+    if not path.is_file():
+        raise ParseUnsupported(f"template file is missing or not a regular file: {rel} (root: {TEMPLATE_ROOT})")
+    try:
+        return _read_text(path)
+    except (OSError, UnicodeError) as exc:
+        raise ParseUnsupported(f"cannot read template file: {rel}: {exc}") from exc
 
 
-def _add_template_files(root: Path, actions: list[dict[str, Any]], rels: list[str], warnings: list[str]) -> None:
-    for rel in rels:
+def _render_s1_template(rel: str, content: str, target: str) -> str:
+    """Apply the selected executable target to the CMake template output."""
+    if rel == "obj/CMakeLists.txt":
+        return re.sub(r"(?<![A-Za-z0-9_])app(?![A-Za-z0-9_])", lambda _match: target, content)
+    return content
+
+
+def _add_template_files(
+    root: Path,
+    actions: list[dict[str, Any]],
+    rels: list[str],
+    warnings: list[str],
+    target: str = DEFAULT_S1_TARGET,
+) -> None:
+    rendered: list[tuple[str, str]] = [
+        (rel, _render_s1_template(rel, _template_file(rel), target))
+        for rel in rels
+    ]
+    for rel, content in rendered:
         path = root / rel
-        content = _template_file(rel)
+        if path.exists() and not path.is_file():
+            raise ParseUnsupported(f"existing path conflicts with template file: {rel}")
+        encoded = content.encode("utf-8")
         if path.exists():
-            if path.read_bytes() != content.encode("utf-8"):
+            if path.read_bytes() != encoded:
                 raise ParseUnsupported(f"existing file conflicts with template: {rel}")
             continue
         actions.append(
@@ -789,7 +829,7 @@ def _add_template_files(root: Path, actions: list[dict[str, Any]], rels: list[st
                 "kind": "create",
                 "path": rel,
                 "beforeHash": None,
-                "afterHash": _sha_bytes(content.encode("utf-8")),
+                "afterHash": _sha_bytes(encoded),
                 "content": content,
             }
         )
@@ -809,6 +849,11 @@ def _plan_s1(root: Path, options: Options) -> dict[str, Any]:
     if missing:
         plan["status"] = "needs_input"
         plan["message"] = "missing required S1 bootstrap inputs"
+        return _finalize_plan(root, plan)
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.+-]*", options.target or ""):
+        plan["status"] = "needs_input"
+        plan["missingInputs"].append("target")
+        plan["message"] = "target must be a safe CMake target name (letters, digits, _, ., + or -)"
         return _finalize_plan(root, plan)
     if options.cpu != "cortex-m7" or options.fpu != "fpv5-d16" or options.float_abi != "hard" or options.libc != "none":
         plan["status"] = "out_of_scope"
@@ -879,7 +924,7 @@ def _plan_s1(root: Path, options: Options) -> dict[str, Any]:
         "obj/cmake/arm-none-eabi.cmake",
     ]
     try:
-        _add_template_files(root, actions, template_files, plan["warnings"])
+        _add_template_files(root, actions, template_files, plan["warnings"], target)
         manifest_rel = config["manifest"]
         manifest_content = cmake_source.render_manifest(root, config)
         manifest_action = _manifest_action(root, manifest_rel, manifest_content)

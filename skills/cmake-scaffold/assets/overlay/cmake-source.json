@@ -1,5 +1,5 @@
 {
-  "sourceRoot": "source",
+  "sourceRoots": ["source"],
   "target": "usr",
   "manifest": "obj/cmake/Usr/workbench_sources.cmake",
   "exclude": [
@@ -9,5 +9,7 @@
     "source/test/host",
     "source/test/onchip"
   ],
-  "sources": []
+  "sources": [],
+  "includeDirs": [],
+  "includeVisibility": "PUBLIC"
 }

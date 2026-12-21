@@ -1,0 +1,17 @@
+{
+  "name": "Cortex-M7 Minimal",
+  "description": "最小 Cortex-M7 固件骨架：CMake 预设、GNU Arm 工具链、启动文件、链接脚本和工作台源清单",
+  "requiredFiles": [
+    "workbench.json",
+    "cmake-source.json",
+    "obj/CMakeLists.txt",
+    "obj/CMakePresets.json",
+    "obj/cmake/arm-none-eabi.cmake",
+    "obj/startup.c",
+    "obj/linker.ld",
+    "obj/workbench_sources.cmake",
+    "source/main.c",
+    "tool/build.py"
+  ],
+  "exclude": ["obj/build", "build"]
+}

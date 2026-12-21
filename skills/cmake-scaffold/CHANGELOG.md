@@ -4,6 +4,24 @@
 每次修改 `SKILL.md`、`references/`、`scripts/` 或 `assets/` 时，在顶部新增版本条目，
 并用 `scripts/check_skill_log.py --show` 更新 manifest。
 
+## v0.3.1 — 2026-12-21 — 修复打包模板缺失/错误根路径、自定义 target 与模板错误处理
+
+- Goal: 修复 `skills/cmake-scaffold` 作为独立副本使用时，S1 兼容配置在 plan 阶段因模板根路径错误而抛出 `FileNotFoundError` 的问题；同步修复自定义 target 被静默渲染为 `app`、不安全 target 名未校验、缺失模板直接 traceback、打包模板资产不完整等缺陷。
+- Changed:
+  - 权威来源 `D:\workspace\Project\embedded-tool-workbench`：`tools/cmake_bootstrap.py` 新增 `_resolve_template_root(base)`，优先 `<workbench>/templates/cortex-m7-minimal`，回退 skill 布局 `<base>/assets/minimal`；模板读取前检查普通文件并将 OSError/UnicodeError 转为受控 `ParseUnsupported`；`obj/CMakeLists.txt` 按已校验 target 渲染（`[A-Za-z_][A-Za-z0-9_.+-]*`），同步 project/add_executable/target_sources/TARGET_FILE 及 HEX/BIN 名；`_add_template_files` 先渲染全部、拒绝目标路径为目录等非普通文件。
+  - `templates/cortex-m7-minimal/obj/CMakeLists.txt`：`project(embedded_app C ASM)` 改为 `project(app C ASM)`，使默认 S1 的 ELF、MAP、HEX、BIN 均围绕同一 target/project 命名；后端渲染自定义 target 时据此得到一致产物。
+  - `skills/cmake-scaffold/scripts/cmake_bootstrap.py`：与权威工作台 `tools/cmake_bootstrap.py` 逐字节同步（CLI `apply --plan` 校验逻辑不变）。
+  - `skills/cmake-scaffold/assets/minimal/`：从权威 `templates/cortex-m7-minimal/` 完整同步 11 个模板文件，补齐此前缺失的 `template.json`、`workbench.json`、`tool/build.py`，并更新 `cmake-source.json` 为 `sourceRoots/includeDirs/includeVisibility` 规范形状与 `obj/workbench_sources.cmake` 头/正文。`assets/overlay/cmake-source.json` 同步 `sourceRoots` 与空 `includeDirs/includeVisibility`。
+  - `SKILL.md`、`references/workflow.md`：版本升 0.3.1；补充模板定位顺序/必需资产全集、target 渲染与合法字符、受控错误零写入、S1 产物 `obj/build/<mode>/<target>.elf|.hex|.bin|.map` 与 `embedded-tool` 清单对齐要求。
+  - 测试：权威 `tests/test_cmake_bootstrap.py` 新增 4 项（必需模板全集、缺模板受控失败零写入、自定义 target 渲染、非法 target 拒绝）；skill 新增 `tests/test_packaged_scaffold.py` 5 项覆盖打包布局资产、双布局定位、S1 自定义 target plan/apply、幂等 apply、受控失败。
+- Verified:
+  - 红：权威测试新增 3 项失败（缺模板 FileNotFoundError、自定义 target 仍为 app、非法 target 返回 ready）；打包 skill 在同步前 `5 tests` 全部失败/报错。
+  - 绿：`D:\workspace\Project\embedded-tool-workbench\.venv\Scripts\python.exe -B -m pytest -q tests/test_cmake_bootstrap.py tests/test_cmake_source_tool.py` → 24 passed（含 `test_s1_workbench_build_action_actually_builds` 实际使用 arm-none-eabi-gcc 构建）；skill `python -B -X utf8 -m unittest discover -s tests -p test_*.py -v` → 5 passed。
+  - 打包副本临时工程实测：`--target STM32H743` 经 plan/apply 后 `cmake --preset Debug` 与 `cmake --build --preset Debug` 均 exit 0，产物为 `obj/build/Debug/STM32H743.elf|.hex|.bin|.map`。
+  - 权威 `tools/cmake_bootstrap.py` 与 skill 副本 SHA-256 一致，`cmake_source.py` 两份仍一致；`templates/cortex-m7-minimal/` 与 skill `assets/minimal/` 11/11 文件逐字节一致。
+- Open: 本次修复的是 S1 既有最小模板链路与打包缺陷，没有把真实平铺 CubeMX 工程伪装成模板兼容，也没有自动决定其源集合、include、宏、newlib/nano 或现有根级工具契约；当前 H743 工程仍需项目方确认这些输入后才能进入构建层接入。权威工作台改动已本地提交，框架仓库同步提交并推送单独记录。
+- manifest: `5806e2dca0fc187a`
+
 ## v0.3.0 — 2026-12-21 — 同步 cmake-bootstrap 首次建立/适配后端
 
 - Goal: 让 skill 与工作台共享 `cmake_bootstrap.py` 后端，覆盖 S1 无构建文档建立、S2 已有 CMake/CubeMX 首次适配，并明确构建验证归 `toolchain`。

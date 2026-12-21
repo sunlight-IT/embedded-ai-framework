@@ -60,12 +60,14 @@ python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json [options]
 
 首版 S1 仅自动支持与 `assets/minimal` 模板兼容的 **Cortex-M7 / arm-none-eabi / hard-float / -nostdlib** 配置（128K Flash/64K RAM 模板布局）。其他 core/FPU/ABI/内存布局或缺失关键输入 → `status=needs_input`/`out_of_scope`，不猜、不套模板。
 
-1. 用户必须提供/确认 MCU、core/FPU/float ABI、工具链文件、启动文件、链接脚本、libc 策略；模板路径要求 `obj/cmake/arm-none-eabi.cmake`、`obj/startup.c`、`obj/linker.ld`。
+1. 用户必须提供/确认 MCU、core/FPU/float ABI、工具链文件、启动文件、链接脚本、libc 策略与 target；模板路径要求 `obj/cmake/arm-none-eabi.cmake`、`obj/startup.c`、`obj/linker.ld`。target 必须匹配 `[A-Za-z_][A-Za-z0-9_.+-]*`，否则 `needs_input` 零写入。target 会同步渲染到 `project(<target>)`、`add_executable(<target>)`、`target_sources(<target>)`、`$<TARGET_FILE:<target>>` 及 HEX/BIN 文件名，MAP 随工程名生成，不再固定为 `app`。
 2. `apply` 只补缺失的模板构建文件：`obj/CMakeLists.txt`、`obj/CMakePresets.json`、`obj/linker.ld`、`obj/startup.c`、`obj/cmake/arm-none-eabi.cmake`，并生成 `cmake-source.json` 与 `obj/workbench_sources.cmake`。
 3. 不复制模板的 `source/main.c` 到已有源码工程；不覆盖已有源码/启动/链接文件。缺失的启动/链接文件由模板新建时，必须列入计划 `allowedWrites` 并经用户确认；已有同名/同用途文件永不替换。
 4. 启动/链接相关 `.c/.S` 不得自动扫描进 `workbench_sources.cmake`；启动文件不重复加入、无重复符号。
 5. 工作台配置：仅当 `workbench.json` 与 `tool/build.py` 都不存在时成对生成（模板 Build 动作 `python tool/build.py --mode {mode}`，脚本在 `obj/` 调用 CMake preset）。任一已存在则保持现状，只报告缺的另一半，不自动补另一半。
 6. 将 `plan` JSON 保存到工程根外，确认后 `apply --plan`。`cmake-builder` 只做静态自检；agent 团队中由 `toolchain` 执行构建验证。
+7. S1 产物位于 `obj/build/<mode>/<target>.elf|.hex|.bin|.map`。接入 `embedded-tool` 时，其 `.embedded-tool/project.json` 必须使用 `paths.cmakeLists=obj/CMakeLists.txt`、`paths.buildDir=obj/build` 与一致的 artifacts；若既有工具期望根级 `CMakeLists.txt`/`build/`，须由项目方确认契约后再适配，不能假设自动一致。
+8. 打包副本的 `assets/minimal/` 必须包含工作台模板 `requiredFiles` 全集（11 文件）。模板缺失、不可读或目标路径是目录等非普通文件时返回 `needs_manual`、`actions=[]`、零写入与明确错误消息，不允许 traceback。`cmake_bootstrap.py` 模板定位顺序为工作台 `templates/cortex-m7-minimal/` → skill 打包布局 `assets/minimal/`。
 
 ## 5. 测试层
 

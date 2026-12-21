@@ -1,9 +1,11 @@
 {
-  "sourceRoot": "source",
+  "sourceRoots": ["source"],
   "target": "app",
   "manifest": "obj/workbench_sources.cmake",
   "exclude": [],
   "sources": [
     "source/main.c"
-  ]
+  ],
+  "includeDirs": [],
+  "includeVisibility": "PUBLIC"
 }

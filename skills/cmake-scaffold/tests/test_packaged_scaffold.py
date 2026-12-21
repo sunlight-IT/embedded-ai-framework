@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Regression tests for the packaged cmake-scaffold skill layout."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+SKILL_DIR = Path(__file__).resolve().parents[1]
+BOOTSTRAP = SKILL_DIR / "scripts" / "cmake_bootstrap.py"
+S1_ARGS = [
+    "--target", "app",
+    "--source-root", "source",
+    "--mcu", "STM32H743IIT6",
+    "--cpu", "cortex-m7",
+    "--fpu", "fpv5-d16",
+    "--float-abi", "hard",
+    "--libc", "none",
+    "--toolchain-file", "obj/cmake/arm-none-eabi.cmake",
+    "--startup", "obj/startup.c",
+    "--linker-script", "obj/linker.ld",
+]
+
+
+def _load_backend():
+    name = "_packaged_cmake_scaffold_under_test"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, BOOTSTRAP)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+class PackagedScaffoldTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.project = self.tmp / "firmware"
+        source = self.project / "source" / "main.c"
+        source.parent.mkdir(parents=True)
+        source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+
+    def run_backend(self, *args):
+        env = os.environ.copy()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        return subprocess.run(
+            [sys.executable, "-B", "-X", "utf8", str(BOOTSTRAP), *map(str, args)],
+            cwd=str(self.tmp),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+
+    def plan(self, *args):
+        result = self.run_backend(
+            "plan", "--root", self.project, "--json", *args,
+        )
+        self.assertTrue(result.stdout.strip(), result.stderr)
+        return result, json.loads(result.stdout)
+
+    def test_packaged_template_root_and_required_assets_are_complete(self):
+        module = _load_backend()
+        root = module.TEMPLATE_ROOT.resolve()
+        self.assertEqual(root, (SKILL_DIR / "assets" / "minimal").resolve())
+        descriptor = json.loads((root / "template.json").read_text(encoding="utf-8"))
+        self.assertTrue(descriptor["requiredFiles"])
+        for rel in descriptor["requiredFiles"]:
+            self.assertTrue((root / rel).is_file(), rel)
+        config = json.loads((root / "cmake-source.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["sourceRoots"], ["source"])
+        self.assertNotIn("sourceRoot", config)
+
+    def test_template_resolver_supports_workbench_and_packaged_layouts(self):
+        module = _load_backend()
+        base = self.tmp / "layout"
+        packaged = base / "assets" / "minimal"
+        packaged.mkdir(parents=True)
+        self.assertEqual(module._resolve_template_root(base), packaged)
+        canonical = base / "templates" / "cortex-m7-minimal"
+        canonical.mkdir(parents=True)
+        self.assertEqual(module._resolve_template_root(base), canonical)
+
+    def test_s1_builds_custom_target_using_packaged_template(self):
+        original_main = (self.project / "source" / "main.c").read_bytes()
+        args = list(S1_ARGS)
+        args[args.index("--target") + 1] = "STM32H743"
+        result, plan = self.plan(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(plan["state"], "no_cmake")
+        self.assertEqual(plan["status"], "ready")
+        self.assertEqual(plan["target"], "STM32H743")
+
+        contents = {action["path"]: action["content"] for action in plan["actions"]}
+        expected_paths = {
+            "obj/CMakeLists.txt",
+            "obj/CMakePresets.json",
+            "obj/linker.ld",
+            "obj/startup.c",
+            "obj/cmake/arm-none-eabi.cmake",
+            "cmake-source.json",
+            "obj/workbench_sources.cmake",
+            "workbench.json",
+            "tool/build.py",
+        }
+        self.assertTrue(expected_paths <= set(contents), contents.keys())
+        self.assertNotIn("source/main.c", contents)
+        cmake = contents["obj/CMakeLists.txt"]
+        self.assertIn("project(STM32H743 C ASM)", cmake)
+        self.assertIn("add_executable(STM32H743)", cmake)
+        self.assertIn("target_sources(STM32H743 PRIVATE", cmake)
+        self.assertIn("$<TARGET_FILE:STM32H743>", cmake)
+        self.assertIn("STM32H743.hex", cmake)
+        self.assertIn("STM32H743.bin", cmake)
+        self.assertNotIn("add_executable(app)", cmake)
+        self.assertIn("target_sources(STM32H743 PRIVATE", contents["obj/workbench_sources.cmake"])
+        self.assertFalse((self.project / "obj").exists())
+        self.assertFalse((self.project / "cmake-source.json").exists())
+
+        plan_path = self.tmp / "s1-plan.json"
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        applied = self.run_backend("apply", "--root", self.project, "--plan", plan_path, "--json")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual((self.project / "source" / "main.c").read_bytes(), original_main)
+        config = json.loads((self.project / "cmake-source.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["target"], "STM32H743")
+        self.assertEqual(config["sourceRoots"], ["source"])
+        self.assertEqual(config["sources"], ["source/main.c"])
+        self.assertEqual(config["manifest"], "obj/workbench_sources.cmake")
+        workbench = json.loads((self.project / "workbench.json").read_text(encoding="utf-8"))
+        self.assertEqual(workbench["name"], self.project.name)
+        self.assertIn("Build", [action["label"] for action in workbench["actions"]])
+        self.assertTrue((self.project / "tool" / "build.py").is_file())
+        self.assertEqual(
+            (self.project / "obj" / "cmake" / "arm-none-eabi.cmake").read_bytes(),
+            (SKILL_DIR / "assets" / "minimal" / "obj" / "cmake" / "arm-none-eabi.cmake").read_bytes(),
+        )
+
+        again = self.run_backend("apply", "--root", self.project, "--plan", plan_path, "--json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+
+    def test_s1_rejects_unsafe_target_with_zero_writes(self):
+        args = list(S1_ARGS)
+        args[args.index("--target") + 1] = "bad;target"
+        result, plan = self.plan(*args)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(plan["status"], "needs_input")
+        self.assertEqual(plan["actions"], [])
+        self.assertIn("target", plan["message"].lower())
+        self.assertFalse((self.project / "obj").exists())
+        self.assertFalse((self.project / "cmake-source.json").exists())
+
+    def test_missing_template_is_controlled_failure_with_zero_writes(self):
+        module = _load_backend()
+        original = module.TEMPLATE_ROOT
+        module.TEMPLATE_ROOT = self.tmp / "missing-templates"
+        try:
+            options = module.Options(
+                target="app",
+                source_roots=["source"],
+                mcu="STM32H743IIT6",
+                cpu="cortex-m7",
+                fpu="fpv5-d16",
+                float_abi="hard",
+                libc="none",
+                toolchain_file="obj/cmake/arm-none-eabi.cmake",
+                startup="obj/startup.c",
+                linker_script="obj/linker.ld",
+            )
+            plan = module.make_plan(self.project, options)
+        finally:
+            module.TEMPLATE_ROOT = original
+        self.assertEqual(plan["status"], "needs_manual")
+        self.assertEqual(plan["actions"], [])
+        self.assertIn("template", plan["message"].lower())
+        self.assertFalse((self.project / "obj").exists())
+        self.assertFalse((self.project / "cmake-source.json").exists())
+        self.assertFalse((self.project / "workbench.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

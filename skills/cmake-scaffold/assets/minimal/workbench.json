@@ -1,0 +1,22 @@
+{
+  "name": "Cortex-M7 Minimal",
+  "configurations": {
+    "Debug": {
+      "mode": "Debug"
+    },
+    "Release": {
+      "mode": "Release"
+    }
+  },
+  "actions": [
+    {
+      "label": "Build",
+      "command": [
+        "python",
+        "tool/build.py",
+        "--mode",
+        "{mode}"
+      ]
+    }
+  ]
+}
