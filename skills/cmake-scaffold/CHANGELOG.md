@@ -20,7 +20,7 @@
   - 打包副本临时工程实测：`--target STM32H743` 经 plan/apply 后 `cmake --preset Debug` 与 `cmake --build --preset Debug` 均 exit 0，产物为 `obj/build/Debug/STM32H743.elf|.hex|.bin|.map`。
   - 权威 `tools/cmake_bootstrap.py` 与 skill 副本 SHA-256 一致，`cmake_source.py` 两份仍一致；`templates/cortex-m7-minimal/` 与 skill `assets/minimal/` 11/11 文件逐字节一致。
 - Open: 本次修复的是 S1 既有最小模板链路与打包缺陷，没有把真实平铺 CubeMX 工程伪装成模板兼容，也没有自动决定其源集合、include、宏、newlib/nano 或现有根级工具契约；当前 H743 工程仍需项目方确认这些输入后才能进入构建层接入。权威工作台改动已本地提交，框架仓库同步提交并推送单独记录。
-- manifest: `5806e2dca0fc187a`
+- manifest: `c1c7ffe5f1ff0a13`
 
 ## v0.3.0 — 2026-12-21 — 同步 cmake-bootstrap 首次建立/适配后端
 
