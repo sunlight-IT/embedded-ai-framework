@@ -62,6 +62,31 @@ DEFAULT_S1_MANIFEST = "obj/workbench_sources.cmake"
 CUBEMX_MANIFEST = "obj/cmake/Usr/workbench_sources.cmake"
 FLAT_CUBEMX_MANIFEST = "cmake/workbench_sources.cmake"
 DEFAULT_FLAT_LIBC = "newlib-nano"
+# GNU Arm target profiles accepted by flat-cubemx, as (cpu, fpu, float_abi).
+# "none" means the target has no FPU and no -mfpu option is emitted. Keep this
+# an explicit allow-list: an unsupported CPU/FPU/ABI combination must stop in
+# planning rather than fail later in the compiler or silently use a different
+# floating-point ABI. softvfp is accepted as a legacy alias for none only with
+# float-abi=soft (see _plan_flat_cubemx).
+FLAT_TARGET_PROFILES: frozenset[tuple[str, str, str]] = frozenset(
+    (cpu, "none", "soft")
+    for cpu in (
+        "cortex-m0",
+        "cortex-m0plus",
+        "cortex-m3",
+        "cortex-m4",
+        "cortex-m7",
+    )
+) | frozenset(
+    {
+        ("cortex-m4", "fpv4-sp-d16", "softfp"),
+        ("cortex-m4", "fpv4-sp-d16", "hard"),
+        ("cortex-m7", "fpv5-sp-d16", "softfp"),
+        ("cortex-m7", "fpv5-sp-d16", "hard"),
+        ("cortex-m7", "fpv5-d16", "softfp"),
+        ("cortex-m7", "fpv5-d16", "hard"),
+    }
+)
 CUBEMX_EXCLUDES = [
     "source/core",
     "source/stm_hal_ll",
@@ -976,10 +1001,8 @@ def _plan_s1(root: Path, options: Options) -> dict[str, Any]:
 
 
 def _flat_toolchain_text(options: Options, linker_script: str) -> str:
-    target_flags = (
-        f"-mcpu={options.cpu} -mthumb -mfpu={options.fpu} "
-        f"-mfloat-abi={options.float_abi}"
-    )
+    fpu_flag = "" if options.fpu == "none" else f" -mfpu={options.fpu}"
+    target_flags = f"-mcpu={options.cpu} -mthumb{fpu_flag} -mfloat-abi={options.float_abi}"
     lines = [
         "set(CMAKE_SYSTEM_NAME Generic)",
         "set(CMAKE_SYSTEM_PROCESSOR arm)",
@@ -1010,6 +1033,7 @@ def _flat_toolchain_text(options: Options, linker_script: str) -> str:
         'set(CMAKE_ASM_FLAGS_RELEASE "-g0" CACHE STRING "ASM flags for Release" FORCE)',
         (
             'set(CMAKE_EXE_LINKER_FLAGS_INIT "${TARGET_FLAGS} --specs=nano.specs '
+            "--specs=nosys.specs "
             "-Wl,--gc-sections "
             f"-T${{CMAKE_SOURCE_DIR}}/{linker_script} "
             "-Wl,-Map=${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map "
@@ -1090,6 +1114,12 @@ def _flat_cmake_lists_text(
             "",
             f'include("${{CMAKE_CURRENT_LIST_DIR}}/{manifest}")',
             "",
+            # Bare-metal newlib-nano may pull libm helpers for math calls such
+            # as sqrt/pow; link libm for every flat-cubemx target. nosys specs
+            # are part of the linker flags so newlib syscall stubs stay weak
+            # and a project's RTT _write/_write_r can still override them.
+            f"target_link_libraries({target} PRIVATE m)",
+            "",
             f"add_custom_command(TARGET {target} POST_BUILD",
             (
                 f"    COMMAND ${{CMAKE_OBJCOPY}} -O ihex "
@@ -1132,6 +1162,11 @@ def _append_flat_generated(
 def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
     if not options.libc:
         options = replace(options, libc=DEFAULT_FLAT_LIBC)
+    if options.float_abi == "soft" and options.fpu == "softvfp":
+        # Keil/legacy projects sometimes describe the soft-float profile as
+        # "softvfp"; it is not a valid GNU -mfpu value, so canonicalize it to
+        # the no-FPU sentinel and omit -mfpu from the generated toolchain.
+        options = replace(options, fpu="none")
     plan = _base_plan(root, options)
     plan["state"] = "no_cmake"
     plan["mode"] = "flat-cubemx"
@@ -1169,14 +1204,18 @@ def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
         plan["missingInputs"].append("mcu")
         plan["message"] = "mcu must be a safe C preprocessor identifier (for example STM32H743xx)"
         return _finalize_plan(root, plan)
-    if (
-        options.cpu != "cortex-m7"
-        or options.fpu != "fpv5-d16"
-        or options.float_abi != "hard"
-        or options.libc != "newlib-nano"
-    ):
+    profile = (options.cpu or "", options.fpu or "", options.float_abi or "")
+    if profile not in FLAT_TARGET_PROFILES or options.libc != "newlib-nano":
         plan["status"] = "out_of_scope"
-        plan["message"] = "flat-cubemx supports only Cortex-M7/fpv5-d16/hard-float/newlib-nano"
+        supported = ", ".join(
+            f"{cpu}/{fpu}/{abi}"
+            for cpu, fpu, abi in sorted(FLAT_TARGET_PROFILES)
+        )
+        plan["message"] = (
+            "flat-cubemx supports only newlib-nano with an explicit, validated "
+            f"Cortex-M cpu/fpu/float-abi profile; got {profile[0]}/{profile[1]}/{profile[2]}; "
+            f"supported profiles: {supported}"
+        )
         return _finalize_plan(root, plan)
     defines: list[str] = []
     for raw in options.defines:

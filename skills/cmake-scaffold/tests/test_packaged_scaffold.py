@@ -240,7 +240,9 @@ class PackagedScaffoldTests(unittest.TestCase):
         self.assertIn('"${CMAKE_CURRENT_LIST_DIR}/startup.s"', contents["CMakeLists.txt"])
         self.assertIn('"$<$<CONFIG:Debug>:DEBUG>"', contents["CMakeLists.txt"])
         self.assertNotIn("\n    DEBUG\n", contents["CMakeLists.txt"])
+        self.assertIn("target_link_libraries(STM32H743 PRIVATE m)", contents["CMakeLists.txt"])
         self.assertIn("--specs=nano.specs", contents["cmake/arm-none-eabi.cmake"])
+        self.assertIn("--specs=nosys.specs", contents["cmake/arm-none-eabi.cmake"])
         self.assertNotIn("-nostdlib", contents["cmake/arm-none-eabi.cmake"])
         toolchain = contents["cmake/arm-none-eabi.cmake"]
         self.assertIn(
@@ -279,6 +281,68 @@ class PackagedScaffoldTests(unittest.TestCase):
         manifest = (project / "cmake" / "workbench_sources.cmake").read_text(encoding="utf-8")
         self.assertIn("target_sources(STM32H743 PRIVATE", manifest)
         self.assertIn("target_include_directories(STM32H743 PUBLIC", manifest)
+
+
+    def test_flat_cubemx_cortex_m3_soft_float_from_packaged_skill(self):
+        project = self.tmp / "flat-m3"
+        (project / "source").mkdir(parents=True)
+        (project / "include").mkdir(parents=True)
+        (project / "source" / "main.c").write_text(
+            "int main(void) { return 0; }\n", encoding="utf-8"
+        )
+        (project / "startup_stm32f10x_md.s").write_text(
+            ".syntax unified\n", encoding="utf-8"
+        )
+        (project / "STM32F103CB_FLASH.ld").write_text(
+            "ENTRY(Reset_Handler)\n", encoding="utf-8"
+        )
+        args = [
+            "--layout", "flat-cubemx",
+            "--confirm-modules",
+            "--target", "airspeed_v3.0",
+            "--source-root", "source",
+            "--include-dir", "include",
+            "--define", "USE_STDPERIPH_DRIVER",
+            "--define", "DEBUG",
+            "--mcu", "STM32F10X_MD",
+            "--cpu", "cortex-m3",
+            "--fpu", "none",
+            "--float-abi", "soft",
+            "--toolchain-file", "cmake/arm-none-eabi.cmake",
+            "--startup", "startup_stm32f10x_md.s",
+            "--linker-script", "STM32F103CB_FLASH.ld",
+        ]
+        result = self.run_backend("plan", "--root", project, "--json", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["status"], "ready")
+        self.assertEqual(plan["mode"], "flat-cubemx")
+        self.assertEqual(plan["libc"], "newlib-nano")
+        contents = {action["path"]: action["content"] for action in plan["actions"]}
+        toolchain = contents["cmake/arm-none-eabi.cmake"]
+        self.assertIn(
+            'set(TARGET_FLAGS "-mcpu=cortex-m3 -mthumb -mfloat-abi=soft")',
+            toolchain,
+        )
+        self.assertNotIn("-mfpu=", toolchain)
+        self.assertIn("--specs=nano.specs", toolchain)
+        self.assertIn("--specs=nosys.specs", toolchain)
+        self.assertNotIn("-nostdlib", toolchain)
+        self.assertIn(
+            "target_link_libraries(airspeed_v3.0 PRIVATE m)",
+            contents["CMakeLists.txt"],
+        )
+
+        plan_path = self.tmp / "flat-m3-plan.json"
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        applied = self.run_backend("apply", "--root", project, "--plan", plan_path, "--json")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertTrue((project / "CMakeLists.txt").is_file())
+        self.assertTrue((project / "cmake" / "arm-none-eabi.cmake").is_file())
+        self.assertNotIn(
+            "-mfpu=",
+            (project / "cmake" / "arm-none-eabi.cmake").read_text(encoding="utf-8"),
+        )
 
 
 if __name__ == "__main__":

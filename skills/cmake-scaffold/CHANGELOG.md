@@ -4,6 +4,23 @@
 每次修改 `SKILL.md`、`references/`、`scripts/` 或 `assets/` 时，在顶部新增版本条目，
 并用 `scripts/check_skill_log.py --show` 更新 manifest。
 
+## v0.5.0 — 2026-12-22 — flat-cubemx 支持 Cortex-M3/软浮点并补齐 newlib-nano 链接
+
+- Goal: 补齐 `flat-cubemx` 因硬编码 Cortex-M7/fpv5-d16/hard-float 而把 STM32F103CB/Cortex-M3/软浮点工程判为 `out_of_scope` 的能力缺口，使已有的平铺 F103 工程仅用 `cmake-scaffold` 就能生成并构建 Debug/Release，而不再依赖同系列旧工程的 CMake 参考。
+- Changed:
+  - 权威 `tools/cmake_bootstrap.py`：新增 `FLAT_TARGET_PROFILES` 显式白名单（cpu/fpu/float-abi）并替换 M7 硬编码门禁；支持无 FPU 的 `cortex-m0`、`cortex-m0plus`、`cortex-m3`、`cortex-m4`、`cortex-m7` + `--fpu none --float-abi soft`（不输出 `-mfpu`），以及 `cortex-m4/fpv4-sp-d16`、`cortex-m7/fpv5-sp-d16|fpv5-d16` + `softfp`/`hard`。`--fpu softvfp` 仅在 `--float-abi soft` 时作为 `none` 的兼容别名归一化；其他组合或非 `newlib-nano` 仍 `out_of_scope`、零写入，错误消息列出受支持 profile。
+  - 权威 `tools/cmake_bootstrap.py`：`_flat_toolchain_text` 仅在有 FPU 时写 `-mfpu`，并在 `newlib-nano` 链接 flags 中加入 `--specs=nosys.specs`；`_flat_cmake_lists_text` 固定添加 `target_link_libraries(<target> PRIVATE m)` 以支持 `sqrt/pow` 等 libm 调用。仍禁止 `-nostdlib`；`nosys` 只提供弱系统调用桩，RTT 的强 `_write/_write_r` 仍可覆盖。
+  - `scripts/cmake_bootstrap.py`：与权威工作台逐字节同步（SHA-256 `a21d6d4721642b1487524020a7a15cf9c577d7c320ce4dedda6db9617852a20a`）。
+  - `SKILL.md`（v0.5.0）、`references/workflow.md` §4.1/§6/检查清单：记录受支持 target profile 白名单、`--fpu none`/`softvfp` 语义、不输出 `-mfpu` 的软浮点工具链、`nosys` 与 libm 约定，并增加 Cortex-M3 示例。
+  - 测试：权威 `tests/test_cmake_bootstrap.py` 新增 Cortex-M3/soft 成功、`softvfp` 归一化、非法 profile 零写入和两种额外有效 FPU profile 用例，并更新既有 flat 断言；打包 `tests/test_packaged_scaffold.py` 新增 Cortex-M3/soft plan/apply 用例并更新链接断言。
+- Verified:
+  - 权威 `python -B -m pytest -q tests/test_cmake_bootstrap.py tests/test_cmake_source_tool.py` → **40 passed**。
+  - 权威工作台全量 `pytest -q tests` → **94 passed**（24.59s）。
+  - 打包 `python -B -X utf8 -m unittest discover -s skills/cmake-scaffold/tests -p test_*.py -v` → **7 passed**。
+  - 隔离副本端到端：将当前 F103 工程的 `source/`、`lib/` 和现有 GNU 链接脚本复制到临时目录（不带任何旧/现成 CMake 文件），仅调用更新后的 `cmake_bootstrap.py` 对 `--cpu cortex-m3 --fpu none --float-abi soft --mcu STM32F10X_MD --define USE_STDPERIPH_DRIVER --target airspeed_v3.0` 执行 plan/apply，再由 `cmake --preset Debug|Release` + `cmake --build --preset Debug|Release` 两模式均 exit 0；生成 `build/<mode>/airspeed_v3.0.{elf,hex,map}`，Debug 25,640 B Flash / 7,936 B RAM，Release 23,916 B Flash / 7,928 B RAM。
+- Open: S1 最小模板仍是 Cortex-M7/arm-none-eabi/hard-float 兼容配置，本次只扩展 `flat-cubemx`；后者仍要求调用者提供真实启动/链接脚本、显式源根/排除/include/宏，不自动生成或选择链接脚本，也不扩展 S1 的模板/启动资产。未运行或改动当前已初始化工程的构建定义；部署到其他 `.agents` 副本需同步更新后的 skill。
+- manifest: `3decdea174cf6ea9`
+
 ## v0.4.2 — 2026-12-21 — 修正 flat-cubemx 配置 flags 与 DEBUG 宏隔离
 
 - Goal: 修复 `flat-cubemx` 生成的 Release 同时携带 `-Os` 与后置 `-O3`、并继续定义 `-DDEBUG` 的问题，确保各配置的实际编译命令与声明一致。
