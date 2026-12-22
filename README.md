@@ -56,7 +56,7 @@ git submodule update --init --recursive
 框架不附带初始化脚本。拉取后由 AI 根据目标工程的实际情况完成初始化：
 
 1. 阅读目标工程的 `AGENTS.md`；如果不存在，按工程实际情况建立，只把本框架的角色卡指针写入，不要把其他工程的规则或配置整份复制过来。
-2. 阅读 `.agents/agents/README.md`，由 lead 按任务需要派发角色；需要哪个角色就读对应角色卡。
+2. 阅读 `.agents/agents/README.md`，由 lead 按任务需要派发角色；需要哪个角色就读对应角色卡。派发遵守其中的「派发预算与复用」：默认少派、同角色复用、多场景串行。
 3. 角色按角色卡的“必须加载的 skill”说明，使用 `skill` 工具加载对应能力 skill，并按该 skill 的说明工作。
 4. 如果目标工程需要工程记忆系统，按 `.agents/skills/project-memory/SKILL.md` 初始化记忆目录、配置与规则。
    `project-memory init` 的统一默认布局是根 `project-memory.json` + `memory/` + `logs/`；实际路径只读该项目配置，角色卡不假定 `doc/`、`docs/` 或固定工具目录。
@@ -74,6 +74,8 @@ git submodule update --init --recursive
 ```
 
 本次团队与工程初始化即由该提示词触发；后续由 lead 按 `.agents/agents/README.md` 的「初始化确认提问（lead → 用户）」向用户确认构建参数与编入范围，再按角色卡流程推进。
+
+初始化过程中的多角色派发同样遵守 `.agents/agents/README.md` 的「派发预算与复用」：小任务 lead 直接做，同角色复用同一 teammate，重复测试串行，不按场景批量新建 teammate。
 
 ## 更新
 

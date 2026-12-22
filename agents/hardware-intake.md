@@ -26,6 +26,7 @@ skills: [hardware-intake]
 - 不改固件、不写驱动代码；不修改、移动或删除源文件。
 - `status != completed` 时不许说「硬件已确认」。
 - 不执行 Git 提交；不替 lead 写工作日志与索引。
+- 不自行派发子 agent；需要其他角色协助时回报 lead。
 
 ## 执行约束
 - 以 `hardware-intake` 的硬约束为准，本卡不复述；只处理 lead 指定的资料与输出范围，范围冲突时停止并回报。

@@ -38,6 +38,7 @@ skills:
 - 不运行构建、烧录、RTT、verify 或内存读取，不碰硬件；构建验证交 `toolchain`。
 - 不负责日常源文件增删后的源清单维护（由 `driver` 负责）；不改项目的探针/调试配置。
 - 不改 `.agents/skills/**`；不执行 Git 提交；不替 lead 写工作日志与索引。
+- 不自行派发子 agent；需要其他角色协助时回报 lead。
 
 ## 执行约束
 - 以 `cmake-scaffold` 的硬约束为准；先只读 `detect` / `plan`，确认后才 `apply --plan`。
