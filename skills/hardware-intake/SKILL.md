@@ -3,7 +3,7 @@ name: hardware-intake
 description: 把原理图 PDF、板卡图片和文字笔记整理成一份带证据定位的 hardware-description.json（MCU/器件、引脚、网络、总线、电源域、约束、待确认问题），供后续驱动开发消费。核心产物是"外部器件 ↔ MCU 引脚"的映射表。当用户给出原理图、接线表、引脚说明，或写驱动前需要确认"某信号接哪个脚、用哪个外设控制器、CS/INT 怎么接"时使用。只产出第一层硬件描述，不写驱动、不改固件。
 description_en: Convert schematic PDFs, images, and text notes into an evidence-backed hardware description JSON whose central artifact is the device-to-MCU pin map. Use before writing a driver, or when pin/bus/net connectivity must be established from board documents.
 allowed-tools: Read, Write, Glob, Grep, Bash, Skill, ViewImage, AskUserQuestion
-version: "1.3.0"
+version: "1.4.0"
 ---
 
 # Hardware Intake
@@ -33,7 +33,7 @@ version: "1.3.0"
 
 不用：
 
-- 查 MCU 引脚复用能力、寄存器位域、电气极限 → 查 MCU datasheet / reference manual，这不是本 skill 的职责。
+- 查外设信号分配到具体引脚、寄存器位域、时序和电气极限 → 仍属于 MCU datasheet / reference manual 的深入阶段；本 skill 只记录构建必需的 MCU 能力摘要 `target.mcu`，不替代引脚复用表和驱动配置。
 - 生成或修改驱动代码 → 下游阶段。
 - 板上实测、示波器/逻辑分析仪验证 → bring-up 阶段。
 
@@ -59,6 +59,7 @@ version: "1.3.0"
 输出（默认写到总目录的 `output/`）：
 
 - `hardware-description.json` —— 按 [schema](references/hardware-description.schema.json) 写，规则见 [parsing-rules](references/parsing-rules.md)，形状参考 [example](references/hardware-description.example.json)（只是形状参考，不是板级数据）。
+  - `target.mcu` 是可选但推荐的 MCU 能力块：从 MCU 数据手册/参考手册提取 `vendor`、`core`、`fpu`、`float_abi`、`toolchain_family`、`endianness`、`memory.flash`、`memory.ram`，每项都是带 `status`、`source_refs`、`evidence` 的 fact，供下游构建工具做 profile 判断。只凭商业料号、原理图符号或旧工程而不查手册时不得写成 `confirmed`。
 - `review-questions.json` —— 只在需要用户给具体答案时写。没有待问项就不写这个文件。形状参考 [review-questions example](references/review-questions.example.json)。
 
 输出位置：`output/` 不存在就先建；用户另行指定了位置就按用户的，但**不要**写进 `input/`。
@@ -144,7 +145,7 @@ python "<skill_dir>/scripts/parser_route.py" --root <总目录> --check
 ## 工作流
 
 1. **枚举源目录。** 依次看 `input/sche/`、`input/datasheet/`、`input/descript/`，记下每个文件的相对路径、类型、可用摘要；缺哪个目录、哪个是空的，先记下。判断哪份是原理图、哪份是笔记、有没有多个版本。此时不写 JSON。顺手跑一次 `check_description.py --layout <总目录>`，先确认结构本身没问题（有些文件要等 JSON 存在后才能查引用）。
-2. **定 MCU。** MCU 缺失、或不同源指向不同型号，先报告冲突（`target` 可以留 candidates 之外的 `conflict`），不要挑一个继续。`target.part_number` 必须是证据支持的型号字符串，不要从"看起来像 H7"推。
+2. **定 MCU。** MCU 缺失、或不同源指向不同型号，先报告冲突（`target` 可以留 candidates 之外的 `conflict`），不要挑一个继续。`target.part_number` 必须是证据支持的型号字符串，不要从"看起来像 H7"推。若 `input/datasheet/` 有 MCU 手册，再按 `parsing-rules.md` 的 MCU capability 规则填写 `target.mcu`；没有手册或无法读出时保留空缺，不要根据型号猜测 `core`/`fpu`/`memory`。
 3. **抽文字层。** PDF 走 `-f md`；需要表格数值（引脚清单、地址表）时走 `-f table`；笔记直接 `Read`。文字层只给"写了什么"，不给"连没连上"。
 4. **看几何。** 对 CAD 导出的原理图，先 `-f dxf` 取每个文字的插入坐标：引脚名与引脚号同排、网络标签与引脚名同一 y、横坐标相邻，就是同一根引脚的候选。判不准再渲染成 PNG 用 `ViewImage` 目视。线是否连续、有没有 junction 点只能看图；肉眼含糊的一律进 `needs_review`。**不要**用自写的线段连通追踪去"算"网表——密集图纸很容易把整张并成一个网络，错的连通性比 `needs_review` 有害得多。
 

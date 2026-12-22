@@ -149,9 +149,59 @@
         "part_number": {"$ref": "#/$defs/fact"},
         "family": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
         "package": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/fact"}]},
+        "mcu": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/mcu"}]},
         "status": {"$ref": "#/$defs/factStatus"},
         "source_refs": {"$ref": "#/$defs/sourceRefs"},
         "evidence": {"$ref": "#/$defs/evidenceList"}
+      }
+    },
+    "mcu": {
+      "description": "Optional MCU capability facts for downstream build-profile consumers. Each field is an evidence-backed fact; present mcu blocks must be complete.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vendor",
+        "core",
+        "fpu",
+        "float_abi",
+        "toolchain_family",
+        "endianness",
+        "memory"
+      ],
+      "properties": {
+        "vendor": {"$ref": "#/$defs/fact"},
+        "core": {"$ref": "#/$defs/fact"},
+        "fpu": {"$ref": "#/$defs/fact"},
+        "float_abi": {"$ref": "#/$defs/fact"},
+        "toolchain_family": {"$ref": "#/$defs/fact"},
+        "endianness": {"$ref": "#/$defs/fact"},
+        "memory": {"$ref": "#/$defs/memoryLayout"}
+      }
+    },
+    "memoryLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["flash", "ram"],
+      "properties": {
+        "flash": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/memoryRegion"}
+        },
+        "ram": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/memoryRegion"}
+        }
+      }
+    },
+    "memoryRegion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_address", "size_bytes"],
+      "properties": {
+        "base_address": {"$ref": "#/$defs/fact"},
+        "size_bytes": {"$ref": "#/$defs/fact"}
       }
     },
     "sourceRefs": {

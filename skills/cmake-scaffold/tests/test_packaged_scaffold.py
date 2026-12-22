@@ -345,5 +345,73 @@ class PackagedScaffoldTests(unittest.TestCase):
         )
 
 
+    def test_flat_cubemx_reads_confirmed_hardware_description_from_packaged_skill(self):
+        project = self.tmp / "flat-from-hardware"
+        (project / "source").mkdir(parents=True)
+        (project / "source" / "main.c").write_text(
+            "int main(void) { return 0; }\n", encoding="utf-8"
+        )
+        (project / "startup_stm32f10x_md.s").write_text(
+            ".syntax unified\n", encoding="utf-8"
+        )
+        (project / "STM32F103CB_FLASH.ld").write_text(
+            "ENTRY(Reset_Handler)\n", encoding="utf-8"
+        )
+        (project / "facts").mkdir()
+        (project / "facts" / "hardware-description.json").write_text(
+            json.dumps(
+                {
+                    "status": "needs_review",
+                    "target": {
+                        "status": "confirmed",
+                        "mcu": {
+                            "core": {"value": "cortex-m3", "status": "confirmed"},
+                            "fpu": {"value": "none", "status": "confirmed"},
+                            "float_abi": {"value": "soft", "status": "confirmed"},
+                            "toolchain_family": {
+                                "value": "arm-none-eabi",
+                                "status": "confirmed",
+                            },
+                        },
+                    },
+                    "issues": [],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        args = [
+            "--layout", "flat-cubemx",
+            "--confirm-modules",
+            "--target", "airspeed_v3.0",
+            "--source-root", "source",
+            "--define", "USE_STDPERIPH_DRIVER",
+            "--define", "DEBUG",
+            "--mcu", "STM32F10X_MD",
+            "--hardware-description", "facts/hardware-description.json",
+            "--toolchain-file", "cmake/arm-none-eabi.cmake",
+            "--startup", "startup_stm32f10x_md.s",
+            "--linker-script", "STM32F103CB_FLASH.ld",
+        ]
+        result = self.run_backend("plan", "--root", project, "--json", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["status"], "ready")
+        self.assertEqual(
+            plan["hardwareProfile"]["derived"],
+            {"cpu": "cortex-m3", "fpu": "none", "float_abi": "soft"},
+        )
+        self.assertIn(
+            "facts/hardware-description.json",
+            [entry["path"] for entry in plan["inputs"]["files"]],
+        )
+        contents = {action["path"]: action["content"] for action in plan["actions"]}
+        self.assertIn(
+            'set(TARGET_FLAGS "-mcpu=cortex-m3 -mthumb -mfloat-abi=soft")',
+            contents["cmake/arm-none-eabi.cmake"],
+        )
+        self.assertNotIn("-mfpu=", contents["cmake/arm-none-eabi.cmake"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -39,6 +39,108 @@
       "reason": "Family derived from the explicitly labeled part number; verify against the vendor device documentation before relying on family-specific capabilities."
     },
     "package": null,
+    "mcu": {
+      "vendor": {
+        "value": "STMicroelectronics",
+        "status": "needs_review",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the MCU datasheet citation."}
+        ],
+        "reason": null
+      },
+      "core": {
+        "value": "cortex-m7",
+        "status": "needs_review",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the MCU datasheet citation."}
+        ],
+        "reason": null
+      },
+      "fpu": {
+        "value": "fpv5-d16",
+        "status": "needs_review",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the MCU datasheet citation."}
+        ],
+        "reason": null
+      },
+      "float_abi": {
+        "value": "hard",
+        "status": "needs_review",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with project ABI evidence."}
+        ],
+        "reason": null
+      },
+      "toolchain_family": {
+        "value": "arm-none-eabi",
+        "status": "needs_review",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the MCU datasheet citation."}
+        ],
+        "reason": null
+      },
+      "endianness": {
+        "value": "little",
+        "status": "needs_review",
+        "source_refs": ["board-schematic"],
+        "evidence": [
+          {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the MCU datasheet citation."}
+        ],
+        "reason": null
+      },
+      "memory": {
+        "flash": [
+          {
+            "base_address": {
+              "value": 134217728,
+              "status": "needs_review",
+              "source_refs": ["board-schematic"],
+              "evidence": [
+                {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the memory map citation."}
+              ],
+              "reason": null
+            },
+            "size_bytes": {
+              "value": 2097152,
+              "status": "needs_review",
+              "source_refs": ["board-schematic"],
+              "evidence": [
+                {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the memory map citation."}
+              ],
+              "reason": null
+            }
+          }
+        ],
+        "ram": [
+          {
+            "base_address": {
+              "value": 536870912,
+              "status": "needs_review",
+              "source_refs": ["board-schematic"],
+              "evidence": [
+                {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the memory map citation."}
+              ],
+              "reason": null
+            },
+            "size_bytes": {
+              "value": 131072,
+              "status": "needs_review",
+              "source_refs": ["board-schematic"],
+              "evidence": [
+                {"source_id": "board-schematic", "locator": {"page": 1}, "excerpt": "Example placeholder; replace with the memory map citation."}
+              ],
+              "reason": null
+            }
+          }
+        ]
+      }
+    },
     "status": "confirmed",
     "source_refs": ["board-schematic"],
     "evidence": [

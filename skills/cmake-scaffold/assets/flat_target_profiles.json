@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "toolchain_family": "arm-none-eabi",
+  "profiles": [
+    {"cpu": "cortex-m0", "fpu": "none", "float_abi": "soft"},
+    {"cpu": "cortex-m0plus", "fpu": "none", "float_abi": "soft"},
+    {"cpu": "cortex-m3", "fpu": "none", "float_abi": "soft"},
+    {"cpu": "cortex-m4", "fpu": "none", "float_abi": "soft"},
+    {"cpu": "cortex-m4", "fpu": "fpv4-sp-d16", "float_abi": "softfp"},
+    {"cpu": "cortex-m4", "fpu": "fpv4-sp-d16", "float_abi": "hard"},
+    {"cpu": "cortex-m7", "fpu": "none", "float_abi": "soft"},
+    {"cpu": "cortex-m7", "fpu": "fpv5-sp-d16", "float_abi": "softfp"},
+    {"cpu": "cortex-m7", "fpu": "fpv5-sp-d16", "float_abi": "hard"},
+    {"cpu": "cortex-m7", "fpu": "fpv5-d16", "float_abi": "softfp"},
+    {"cpu": "cortex-m7", "fpu": "fpv5-d16", "float_abi": "hard"}
+  ]
+}

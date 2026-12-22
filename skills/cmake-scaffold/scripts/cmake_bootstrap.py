@@ -62,31 +62,54 @@ DEFAULT_S1_MANIFEST = "obj/workbench_sources.cmake"
 CUBEMX_MANIFEST = "obj/cmake/Usr/workbench_sources.cmake"
 FLAT_CUBEMX_MANIFEST = "cmake/workbench_sources.cmake"
 DEFAULT_FLAT_LIBC = "newlib-nano"
-# GNU Arm target profiles accepted by flat-cubemx, as (cpu, fpu, float_abi).
-# "none" means the target has no FPU and no -mfpu option is emitted. Keep this
-# an explicit allow-list: an unsupported CPU/FPU/ABI combination must stop in
-# planning rather than fail later in the compiler or silently use a different
-# floating-point ABI. softvfp is accepted as a legacy alias for none only with
-# float-abi=soft (see _plan_flat_cubemx).
-FLAT_TARGET_PROFILES: frozenset[tuple[str, str, str]] = frozenset(
-    (cpu, "none", "soft")
-    for cpu in (
-        "cortex-m0",
-        "cortex-m0plus",
-        "cortex-m3",
-        "cortex-m4",
-        "cortex-m7",
-    )
-) | frozenset(
-    {
-        ("cortex-m4", "fpv4-sp-d16", "softfp"),
-        ("cortex-m4", "fpv4-sp-d16", "hard"),
-        ("cortex-m7", "fpv5-sp-d16", "softfp"),
-        ("cortex-m7", "fpv5-sp-d16", "hard"),
-        ("cortex-m7", "fpv5-d16", "softfp"),
-        ("cortex-m7", "fpv5-d16", "hard"),
-    }
-)
+
+
+def _load_flat_target_profile_table() -> tuple[frozenset[tuple[str, str, str]], str]:
+    """Load the validated flat-cubemx target profile table from bundled data."""
+    candidates = [
+        Path(__file__).resolve().with_name("flat_target_profiles.json"),
+        _PROJECT_BASE / "assets" / "flat_target_profiles.json",
+    ]
+    path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if path is None:
+        raise RuntimeError(
+            "flat-cubemx target profile table is missing; expected flat_target_profiles.json "
+            f"next to the backend or under {_PROJECT_BASE / 'assets'}"
+        )
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"cannot load flat-cubemx target profile table {path}: {exc}") from exc
+    if (
+        not isinstance(data, dict)
+        or data.get("schema_version") != 1
+        or not isinstance(data.get("profiles"), list)
+    ):
+        raise RuntimeError(f"invalid flat-cubemx target profile table: {path}")
+    family = data.get("toolchain_family")
+    if not isinstance(family, str) or not family.strip():
+        raise RuntimeError(f"flat-cubemx target profile table has no toolchain_family: {path}")
+    profiles: set[tuple[str, str, str]] = set()
+    for index, item in enumerate(data["profiles"]):
+        if not isinstance(item, dict):
+            raise RuntimeError(f"flat target profile #{index} must be an object: {path}")
+        unknown = set(item) - {"cpu", "fpu", "float_abi"}
+        if unknown:
+            raise RuntimeError(
+                f"flat target profile #{index} has unexpected keys {sorted(unknown)}: {path}"
+            )
+        triple = (item.get("cpu"), item.get("fpu"), item.get("float_abi"))
+        if not all(isinstance(value, str) and value for value in triple):
+            raise RuntimeError(
+                f"flat target profile #{index} needs non-empty cpu/fpu/float_abi: {path}"
+            )
+        profiles.add(triple)  # type: ignore[arg-type]
+    if not profiles:
+        raise RuntimeError(f"flat-cubemx target profile table is empty: {path}")
+    return frozenset(profiles), family
+
+
+FLAT_TARGET_PROFILES, FLAT_TOOLCHAIN_FAMILY = _load_flat_target_profile_table()
 CUBEMX_EXCLUDES = [
     "source/core",
     "source/stm_hal_ll",
@@ -133,6 +156,14 @@ class ParseUnsupported(Exception):
     pass
 
 
+class ProfileInputError(Exception):
+    """A hardware-description cannot supply a build profile; carries the plan status."""
+
+    def __init__(self, message: str, status: str = "needs_input"):
+        super().__init__(message)
+        self.status = status
+
+
 @dataclass
 class Options:
     target: str | None = None
@@ -150,6 +181,7 @@ class Options:
     layout: str | None = None
     defines: list[str] = field(default_factory=list)
     modules_confirmed: bool = False
+    hardware_description: str | None = None
 
 
 def _clean_rel(value: str, *, allow_dot: bool = False) -> str:
@@ -724,11 +756,23 @@ def _add_action(actions: list[dict[str, Any]], path: Path, root: Path, content: 
         )
 
 
-def _collect_inputs(root: Path, template_files: list[str] | None = None) -> dict[str, Any]:
+def _collect_inputs(
+    root: Path,
+    template_files: list[str] | None = None,
+    extra_files: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    extra = set(extra_files or [])
     files: list[dict[str, str]] = []
     for path in _walk_files(root):
         rel = _rel(root, path)
-        if path.name in {"CMakeLists.txt", "CMakePresets.json", "cmake-source.json", "workbench.json"} or path.suffix.casefold() == ".cmake" or rel == "tool/build.py" or path.name == "workbench_sources.cmake":
+        if (
+            path.name
+            in {"CMakeLists.txt", "CMakePresets.json", "cmake-source.json", "workbench.json"}
+            or path.suffix.casefold() == ".cmake"
+            or rel == "tool/build.py"
+            or path.name == "workbench_sources.cmake"
+            or rel in extra
+        ):
             files.append({"path": rel, "hash": _sha_file(path)})
     files.sort(key=lambda item: item["path"].casefold())
     templates: list[dict[str, str]] = []
@@ -791,8 +835,18 @@ def _base_plan(root: Path, options: Options) -> dict[str, Any]:
 def _finalize_plan(root: Path, plan: dict[str, Any], template_files: list[str] | None = None) -> dict[str, Any]:
     plan["actions"].sort(key=lambda a: a["path"].casefold())
     plan["allowedWrites"] = [a["path"] for a in plan["actions"]]
-    inputs = _collect_inputs(root, template_files)
-    inputs["options"] = asdict(options_from_plan(plan))
+    resolved_options = options_from_plan(plan)
+    extra_files: list[str] = []
+    if resolved_options.hardware_description:
+        try:
+            rel = _clean_rel(resolved_options.hardware_description)
+            path = root / rel
+            if path.is_file() and _is_within(root, path):
+                extra_files.append(rel)
+        except (cmake_source.CliError, OSError, ValueError):
+            pass
+    inputs = _collect_inputs(root, template_files, extra_files)
+    inputs["options"] = asdict(resolved_options)
     plan["inputs"] = inputs
     plan["planId"] = _make_plan_id(plan)
     return plan
@@ -818,6 +872,7 @@ def options_from_plan(plan: dict[str, Any]) -> Options:
         layout=raw.get("layout"),
         defines=list(raw.get("defines", [])),
         modules_confirmed=bool(raw.get("modules_confirmed", False)),
+        hardware_description=raw.get("hardware_description"),
     )
 
 
@@ -1159,6 +1214,90 @@ def _append_flat_generated(
     )
 
 
+def _apply_hardware_description(root: Path, options: Options) -> tuple[Options, dict[str, Any]]:
+    """Fill missing flat-build parameters from confirmed target.mcu facts.
+
+    Explicit CLI values win only when equal to a confirmed hardware fact; a
+    mismatch is an error rather than a silent override. Inferred or unreviewed
+    facts are reported as unresolved and never auto-fill the plan.
+    """
+    rel = _clean_rel(options.hardware_description or "")
+    path = root / rel
+    if not _is_within(root, path):
+        raise ProfileInputError("hardware-description path must stay inside the project")
+    if not path.is_file():
+        raise ProfileInputError(f"hardware-description file not found: {rel}")
+    try:
+        doc = json.loads(_read_text(path))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ProfileInputError(f"cannot read hardware-description {rel}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ProfileInputError("hardware-description top-level value must be an object")
+    target = doc.get("target")
+    mcu = target.get("mcu") if isinstance(target, dict) else None
+    if not isinstance(mcu, dict):
+        raise ProfileInputError("hardware-description has no target.mcu capability block")
+    issues = doc.get("issues")
+    if isinstance(issues, list):
+        for issue in issues:
+            if (
+                not isinstance(issue, dict)
+                or issue.get("status") != "open"
+                or issue.get("severity") != "blocking"
+            ):
+                continue
+            fields = issue.get("affected_fields")
+            if isinstance(fields, list) and any(
+                isinstance(field, str)
+                and (field == "target.mcu" or field.startswith("target.mcu."))
+                for field in fields
+            ):
+                raise ProfileInputError(
+                    "hardware-description has an open blocking issue affecting target.mcu: "
+                    f"{issue.get('id')}"
+                )
+    derived: dict[str, str] = {}
+    unresolved: list[str] = []
+    for mcu_key, option_key in (("core", "cpu"), ("fpu", "fpu"), ("float_abi", "float_abi")):
+        fact = mcu.get(mcu_key)
+        value = fact.get("value") if isinstance(fact, dict) else None
+        status = fact.get("status") if isinstance(fact, dict) else None
+        if not isinstance(value, str) or not value.strip():
+            unresolved.append(f"target.mcu.{mcu_key} (missing)")
+            continue
+        value = value.strip()
+        if status != "confirmed":
+            unresolved.append(f"target.mcu.{mcu_key}={value} ({status or 'missing status'})")
+            continue
+        explicit = getattr(options, option_key)
+        if explicit is not None and explicit != value:
+            raise ProfileInputError(
+                f"--{option_key.replace('_', '-')}={explicit} conflicts with confirmed "
+                f"hardware-description target.mcu.{mcu_key}={value}"
+            )
+        if explicit is None:
+            options = replace(options, **{option_key: value})
+            derived[option_key] = value
+    family_fact = mcu.get("toolchain_family")
+    family_value = family_fact.get("value") if isinstance(family_fact, dict) else None
+    if isinstance(family_fact, dict) and family_fact.get("status") == "confirmed":
+        if not isinstance(family_value, str) or family_value.strip() != FLAT_TOOLCHAIN_FAMILY:
+            raise ProfileInputError(
+                f"unsupported hardware-description toolchain_family {family_value!r}; "
+                f"flat-cubemx supports {FLAT_TOOLCHAIN_FAMILY!r}",
+                "out_of_scope",
+            )
+    summary = {
+        "path": rel,
+        "sha256": _sha_file(path),
+        "documentStatus": doc.get("status"),
+        "toolchainFamily": family_value if isinstance(family_value, str) else None,
+        "derived": derived,
+        "unresolved": unresolved,
+    }
+    return options, summary
+
+
 def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
     if not options.libc:
         options = replace(options, libc=DEFAULT_FLAT_LIBC)
@@ -1167,11 +1306,32 @@ def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
         # "softvfp"; it is not a valid GNU -mfpu value, so canonicalize it to
         # the no-FPU sentinel and omit -mfpu from the generated toolchain.
         options = replace(options, fpu="none")
+    hardware_profile: dict[str, Any] | None = None
+    if options.hardware_description:
+        try:
+            options, hardware_profile = _apply_hardware_description(root, options)
+        except ProfileInputError as exc:
+            plan = _base_plan(root, options)
+            plan["state"] = "no_cmake"
+            plan["mode"] = "flat-cubemx"
+            plan["libc"] = options.libc
+            plan["modulesConfirmed"] = bool(options.modules_confirmed)
+            plan["status"] = exc.status
+            plan["message"] = str(exc)
+            return _finalize_plan(root, plan)
     plan = _base_plan(root, options)
     plan["state"] = "no_cmake"
     plan["mode"] = "flat-cubemx"
     plan["libc"] = options.libc
     plan["modulesConfirmed"] = bool(options.modules_confirmed)
+    if hardware_profile is not None:
+        plan["hardwareProfile"] = hardware_profile
+        if hardware_profile["unresolved"]:
+            plan["warnings"].append(
+                "hardware-description facts not confirmed (not auto-filled; supply explicit "
+                "--cpu/--fpu/--float-abi or confirm them): "
+                + ", ".join(hardware_profile["unresolved"])
+            )
     missing: list[str] = []
     if not options.target:
         missing.append("target")
@@ -1192,6 +1352,11 @@ def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
             )
         else:
             plan["message"] = "missing required flat-cubemx adaptation inputs"
+            if hardware_profile and hardware_profile["unresolved"]:
+                plan["message"] += (
+                    "; hardware-description did not auto-fill: "
+                    + ", ".join(hardware_profile["unresolved"])
+                )
         return _finalize_plan(root, plan)
     target = options.target or ""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.+-]*", target):
@@ -1697,6 +1862,13 @@ def make_plan(root: Path | str, options: Options | None = None) -> dict[str, Any
     if not root.is_dir():
         raise BootstrapError(f"project directory does not exist: {root}")
     options = options or Options()
+    if options.hardware_description and options.layout != "flat-cubemx":
+        plan = _base_plan(root, options)
+        plan["state"] = "ambiguous"
+        plan["status"] = "needs_input"
+        plan["missingInputs"] = ["layout"]
+        plan["message"] = "hardware-description is supported only with --layout flat-cubemx"
+        return _finalize_plan(root, plan)
     if options.layout == "flat-cubemx":
         return _plan_flat_cubemx(root, options)
     if options.layout:
@@ -1863,6 +2035,7 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--layout")
             p.add_argument("--define", action="append", default=[], dest="defines")
             p.add_argument("--confirm-modules", action="store_true", dest="modules_confirmed")
+            p.add_argument("--hardware-description", dest="hardware_description")
         if name == "apply":
             p.add_argument("--plan", required=True)
     return parser
@@ -1885,6 +2058,7 @@ def _options_from_args(args: argparse.Namespace) -> Options:
         layout=getattr(args, "layout", None),
         defines=list(getattr(args, "defines", []) or []),
         modules_confirmed=bool(getattr(args, "modules_confirmed", False)),
+        hardware_description=getattr(args, "hardware_description", None),
     )
 
 

@@ -3,7 +3,7 @@ name: cmake-scaffold
 description: 当需要为 STM32/Cortex-M 工程搭建或修复 CMake 骨架（无 CMake 的最小骨架、已有 CMake/CubeMX 工程首次适配 workbench_sources.cmake 源清单、判断 CubeMX/自己/独立测试三类 CMakeLists 的归属）时使用；首版不支持 Keil/EIDE/Makefile 转换；不用于日常源文件增删。
 description_en: Use when scaffolding or repairing CMake for an STM32/Cortex-M project (new skeleton, first-time adaptation of an existing CMake/CubeMX project to workbench_sources.cmake, or deciding CMake layer ownership); Keil/EIDE/Makefile conversion is out of scope for the first version; not for routine source add/remove.
 allowed-tools: Read, Glob, Grep, Bash, Edit, Write, AskUserQuestion
-version: "0.5.0"
+version: "0.6.0"
 agent_created: true
 ---
 
@@ -54,6 +54,7 @@ agent_created: true
    - `no_cmake`（S1）：首版只支持与 `assets/minimal` 模板兼容的 Cortex-M7 / arm-none-eabi / hard-float 配置；缺 MCU/工具链/启动文件/链接脚本等先问，不猜。`target` 仅接受安全 CMake 名称（字母/数字/`_`/`.`/`+`/`-`，字母或下划线开头），并渲染到 `project(<target>)`、`add_executable(<target>)`、源清单及 ELF/HEX/BIN/MAP 名，不再固定为 `app`。不得覆盖已有 `source/main.c`/启动/链接文件；模板缺失的启动/链接文件必须在计划 `allowedWrites` 中并经确认；启动/链接文件不得自动进入 `workbench_sources.cmake`。
    - `existing_cmake`（S2）：已有 CMake 为权威。必须完成源清单所有权切换（移除原 target 源枚举、保留非源配置、在 target 创建后 include manifest），或对 CubeMX 生成层新增/适配自有 `Usr` 层；不能证明安全时返回 `ambiguous` / `needs_manual` 且零写入；不迁移已有 `target_include_directories`。
    - `--layout flat-cubemx`：为已有平铺源码工程显式生成根级 `CMakeLists.txt`、`CMakePresets.json`、`cmake/arm-none-eabi.cmake`、`cmake-source.json` 与 `cmake/workbench_sources.cmake`。支持显式校验过的 Cortex-M profile：`cortex-m0`/`cortex-m0plus`/`cortex-m3`/`cortex-m4`/`cortex-m7` 的 `none/soft`（无 FPU，`--fpu none --float-abi soft`，工具链不输出 `-mfpu`）；`cortex-m4` 的 `fpv4-sp-d16`（`softfp`/`hard`）；`cortex-m7` 的 `fpv5-sp-d16`/`fpv5-d16`（`softfp`/`hard`）。`--fpu softvfp` 仅在 `--float-abi soft` 时作为 `none` 的兼容别名。其他 CPU/FPU/ABI 组合或其它 libc 一律 `out_of_scope`、零写入。target/mcu/source-root/include-dir/define/startup/linker-script 由调用者按项目证据显式传入，不套 minimal 模板、不推断项目事实。新工程接入必须先盘点候选模块并让用户确认参与编入的模块，确认后才可传 `--confirm-modules`；`libc` 省略时默认 `newlib-nano`。生成产物位于 `build/<mode>/<target>.{elf,hex,map}`；详见 `references/workflow.md` §4.1。
+   - `--hardware-description <相对工程根的 JSON 路径>`（仅与 `--layout flat-cubemx` 同用）：读取 `hardware-description.json` 的 `target.mcu`，只对状态为 `confirmed` 的 `core`/`fpu`/`float_abi` 自动填充缺失的 `--cpu`/`--fpu`/`--float-abi`；已显式给出的参数与 confirmed 值冲突、缺 `target.mcu`、JSON 不可读、存在影响 `target.mcu` 的 open blocking issue 时返回 `needs_input`、零写入。`inferred`/`needs_review`/`conflict` 的字段不自动填，列入 `hardwareProfile.unresolved` 与 warnings；可显式传参覆盖这些提示。`toolchain_family` 为 confirmed 且不是 `arm-none-eabi` 时 `out_of_scope`。成功读取后 plan 记录 `hardwareProfile`（路径、哈希、derived/unresolved），该 JSON 纳入 `inputs.files` 哈希校验；详见 `references/workflow.md` §4.1。
    - `unsupported` / `out_of_scope`：仅报告 Keil/EIDE/Makefile 不支持，不创建或修改文件；`ambiguous` 只报告待确认项。
 4. 写入只通过 `apply --plan <plan.json>`；已有 `cmake-source.json` 是权威，不静默重写；已有权威生成器拥有的 manifest 可按计划重渲染并记录哈希，手改/非权威 manifest 不覆盖；禁止计划外覆盖。
 5. `cmake-builder` 只做静态自检（文件存在、schema/路径一致、manifest 与 target 一致、include 位置、protected 路径）。在 agent 团队中，首次 configure/build 统一交 `toolchain` 串行执行；非团队场景可由使用者按 `references/workflow.md` 的验证说明运行。
@@ -65,6 +66,7 @@ agent_created: true
 |---|---|
 | `assets/minimal/` | 无 CubeMX 时的纯最小 Cortex-M7 骨架：完整同步工作台 `templates/cortex-m7-minimal/`（含 `template.json`、`workbench.json`、`tool/build.py`、`cmake-source.json`、`obj/`、`source/`，共 11 文件）；仅首版模板兼容配置可用 |
 | `assets/overlay/` | CubeMX 工程上叠加自己的层：`cmake-source.json`、`Usr/CMakeLists.txt` 模板 |
+| `assets/flat_target_profiles.json` | `flat-cubemx` 的受支持 Cortex-M profile 数据表（cpu/fpu/float-abi 白名单与 toolchain family）；后端从相邻文件或 `assets/` 加载，更新 profile 只改数据与测试，不把列表硬编码进判断分支 |
 | `scripts/cmake_source.py` | 权威源清单后端同步副本；配置使用 `sourceRoots`（非空列表）与 `includeVisibility`，旧单数 `sourceRoot` 仅兼容读取；若目标工程已有权威版本，优先使用工程版本 |
 | `scripts/cmake_bootstrap.py` | 共享 `detect` / `plan` / `apply` 后端同步副本（与工作台同源）；用于 S1/S2/CubeMX 首次建立或显式 `flat-cubemx` 平铺工程适配，不用于日常 add/remove |
 | `scripts/check_skill_log.py` | 本 skill 的 CHANGELOG/manifest 校验 |

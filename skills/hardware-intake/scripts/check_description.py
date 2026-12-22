@@ -56,7 +56,11 @@ TOP_KEYS = {
 }
 TOP_REQUIRED = sorted(TOP_KEYS)
 
-TARGET_KEYS = {"part_number", "family", "package", "status", "source_refs", "evidence"}
+TARGET_KEYS = {"part_number", "family", "package", "mcu", "status", "source_refs", "evidence"}
+MCU_KEYS = {"vendor", "core", "fpu", "float_abi", "toolchain_family", "endianness", "memory"}
+MCU_TEXT_FACTS = ("vendor", "core", "fpu", "float_abi", "toolchain_family", "endianness")
+MEMORY_KEYS = {"flash", "ram"}
+MEMORY_REGION_KEYS = {"base_address", "size_bytes"}
 COMPONENT_KEYS = {"id", "reference", "category", "manufacturer", "part_number",
                   "status", "source_refs", "evidence"}
 MEMBER_KEYS = {"component_id", "pin", "signal", "role", "status", "source_refs", "evidence"}
@@ -299,6 +303,64 @@ def check_fact(report, path, fact, source_ids, required=True):
     if reason is not None and not isinstance(reason, str):
         report.error(path + ".reason", "reason must be a string or null")
     return fact.get("value")
+
+
+def check_mcu_capabilities(report, path, mcu, source_ids):
+    """Validate the optional target.mcu MCU capability block (all fields required once present)."""
+    if not isinstance(mcu, dict):
+        report.error(path, "mcu must be an object or null")
+        return
+    report.unknown(path, mcu, MCU_KEYS)
+    for key in sorted(MCU_KEYS):
+        if key not in mcu:
+            report.error(path, "missing required key %r" % key)
+    for key in MCU_TEXT_FACTS:
+        value = check_fact(report, path + "." + key, mcu.get(key), source_ids, required=False)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            report.error(path + "." + key + ".value", "must be a non-empty string")
+    endianness = check_fact(report, path + ".endianness", mcu.get("endianness"),
+                            source_ids, required=False)
+    if endianness is not None and endianness not in {"little", "big"}:
+        report.error(path + ".endianness.value", "must be 'little' or 'big'")
+    memory = mcu.get("memory")
+    if memory is None:
+        return
+    if not isinstance(memory, dict):
+        report.error(path + ".memory", "memory must be an object")
+        return
+    report.unknown(path + ".memory", memory, MEMORY_KEYS)
+    for kind in sorted(MEMORY_KEYS):
+        kind_path = path + ".memory." + kind
+        if kind not in memory:
+            report.error(path + ".memory", "missing required key %r" % kind)
+            continue
+        regions = memory.get(kind)
+        if not isinstance(regions, list) or not regions:
+            report.error(kind_path, "must be a non-empty array of memory regions")
+            continue
+        for index, region in enumerate(regions):
+            region_path = "%s[%d]" % (kind_path, index)
+            if not isinstance(region, dict):
+                report.error(region_path, "memory region must be an object")
+                continue
+            report.unknown(region_path, region, MEMORY_REGION_KEYS)
+            for key in sorted(MEMORY_REGION_KEYS):
+                if key not in region:
+                    report.error(region_path, "missing required key %r" % key)
+            for key in ("base_address", "size_bytes"):
+                value = check_fact(report, region_path + "." + key, region.get(key),
+                                   source_ids, required=False)
+                if value is None:
+                    continue
+                if not isinstance(value, int) or isinstance(value, bool):
+                    report.error(region_path + "." + key + ".value",
+                                 "must be a non-negative integer number of bytes")
+                elif key == "base_address" and value < 0:
+                    report.error(region_path + "." + key + ".value",
+                                 "must be a non-negative integer number of bytes")
+                elif key == "size_bytes" and value <= 0:
+                    report.error(region_path + "." + key + ".value",
+                                 "must be a positive integer number of bytes")
 
 
 def check_questions(report, questions, source_ids, issue_ids, blocking_open):
@@ -555,6 +617,8 @@ def main(argv=None):
                        source_ids, required=False)
             check_fact(report, "$.target.package", target.get("package"),
                        source_ids, required=False)
+            if target.get("mcu") is not None:
+                check_mcu_capabilities(report, "$.target.mcu", target.get("mcu"), source_ids)
             check_evidence_backed(report, "$.target", target, source_ids)
 
     # --- components --------------------------------------------------------

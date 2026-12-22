@@ -4,6 +4,23 @@
 每次修改 `SKILL.md`、`references/`、`scripts/` 或 `assets/` 时，在顶部新增版本条目，
 并用 `scripts/check_skill_log.py --show` 更新 manifest。
 
+## v0.6.0 — 2026-12-22 — 消费 hardware-description 的确认 MCU 能力并数据化 profile
+
+- Goal: 完成 hardware 数据链路的 P0 下游：让 `flat-cubemx` 能语义化读取 `hardware-intake` 的 `target.mcu` 能力事实，并把受支持 target profile 从 Python 硬编码表抽成独立数据文件。
+- Changed:
+  - 新增 `assets/flat_target_profiles.json`（工作台同源 `tools/flat_target_profiles.json`）：11 个受支持 cpu/fpu/float_abi 组合与 `toolchain_family=arm-none-eabi`；`cmake_bootstrap.py` 启动时从相邻文件/`assets/` 加载校验，不再在代码中硬编码集合。
+  - `cmake_bootstrap.py`：`Options`/CLI 新增 `--hardware-description <工程相对路径>`（仅 `flat-cubemx`）。只从 `target.mcu.core/fpu/float_abi` 的 `confirmed` fact 自动补缺失的 `--cpu/--fpu/--float-abi`；显式值与 confirmed 值冲突、文件缺失/JSON 非法、无 `target.mcu`、存在影响 `target.mcu` 的 open blocking issue → `needs_input` 零写入；confirmed `toolchain_family` 非 `arm-none-eabi` → `out_of_scope`。`inferred`/`needs_review`/`conflict` 不自动填，进入 `hardwareProfile.unresolved` 与 warnings，允许显式传参覆盖。
+  - `plan` 增记 `hardwareProfile`（path、sha256、documentStatus、toolchainFamily、derived、unresolved）；hardware-description 文件纳入 `inputs.files`，plan 后文件变更使 `apply` 以退出码 4 拒绝。
+  - `scripts/cmake_bootstrap.py` 与权威工作台逐字节同步（SHA-256 `7419a09970c48a78b4a36c28d335d351d067d684c321b59adb66030a0327cc6e`）；profile 表两处副本一致（SHA-256 `09c2ff832a1404f4652ed8524ebcd2f5664567019a08c401e8df06760cd48a84`）。
+  - `SKILL.md`（v0.6.0）、`references/workflow.md` §4.1/§6/检查清单更新：`--hardware-description` 语义、只消费 confirmed、可选 profile 数据文件及其维护方式。
+  - 测试：权威 `tests/test_cmake_bootstrap.py` 新增 confirmed hardware-description 补参+文件哈希失效、inferred 不自动填/显式覆盖/与 confirmed 冲突/相关 blocking 零写入用例；打包 `tests/test_packaged_scaffold.py` 新增从打包布局读取 hardware-description 补参用例。
+- Verified:
+  - 权威工作台全量 `pytest -q tests` → **96 passed**；`tests/test_cmake_bootstrap.py tests/test_cmake_source_tool.py` → **42 passed**；打包 `python -B -X utf8 -m unittest discover -s skills/cmake-scaffold/tests -p test_*.py -v` → **8 passed**；`check_skill_log.py`：v0.6.0 / manifest `652b758af7660018` OK。
+  - 实际 F103 hardware-description 冒烟：`target.mcu.core` confirmed 自动补出 `cpu=cortex-m3`；`target.mcu.fpu=none` 与 `float_abi=soft` 仍为 inferred，因此缺省 plan 为 `needs_input`（missing `fpu`, `float-abi`），显式传 `--fpu none --float-abi soft` 后 `ready` 且 warnings 列出两个未确认 fact；`hardware-description.json` 已进入 `inputs.files`。未用 inferred 值冒充 confirmed。
+  - 隔离 F103 副本用新 backend 生成并 Debug/Release 构建通过（详见工程工作日志与验证记录）。
+- Open: `hardware-intake` 的 F103 新 `target.mcu` 数据中 `fpu`/`float_abi` 诚实标为 inferred，若要完全免显式参数需由用户确认这两个事实或后续引入“用户确认 inferred”流程；`target.mcu` 仍不提供启动/链接脚本路径，`cmake-scaffold` 不自动生成它们。S1 最小模板仍为 M7/arm-none-eabi/hard-float 兼容配置。
+- manifest: `652b758af7660018`
+
 ## v0.5.0 — 2026-12-22 — flat-cubemx 支持 Cortex-M3/软浮点并补齐 newlib-nano 链接
 
 - Goal: 补齐 `flat-cubemx` 因硬编码 Cortex-M7/fpv5-d16/hard-float 而把 STM32F103CB/Cortex-M3/软浮点工程判为 `out_of_scope` 的能力缺口，使已有的平铺 F103 工程仅用 `cmake-scaffold` 就能生成并构建 Debug/Release，而不再依赖同系列旧工程的 CMake 参考。

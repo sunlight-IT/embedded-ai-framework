@@ -108,6 +108,28 @@ Text read through an OCR path is never `confirmed` by itself. If the value matte
 - Do not derive SPI mode, frequency, bit order, word size, active polarity, voltage tolerance, or timing from a bus name. Leave unavailable configuration values null and add an issue if a downstream decision depends on them.
 - A constraint (`constraints`) records a board-level requirement the document actually states, such as a required pull-up value, an active-low chip select noted on the schematic, or a shared-reset dependency. Device datasheet limits do not belong here; they belong to the datasheet stage.
 
+## MCU capability block (`target.mcu`)
+
+`target.mcu` records the fitted MCU's build-relevant capability facts from the MCU datasheet/reference manual so downstream tools can select a build profile without guessing from the part number. It is optional for reading older documents, but every new or refreshed description should include it when an MCU databook is available. If the databook is missing or unreadable, omit `target.mcu` (or leave values out with an issue); never guess or copy values from another board.
+
+When present, the block is complete: `vendor`, `core`, `fpu`, `float_abi`, `toolchain_family`, `endianness`, and `memory` are all required, and each non-memory field is a `fact` (`value`, `status`, `source_refs`, `evidence`, optional `reason`). Use canonical, tool-consumable values:
+
+- `vendor`: manufacturer name, e.g. `STMicroelectronics`.
+- `core`: lowercase Arm core identifier used by GNU/CMSIS tooling, e.g. `cortex-m3` (write `cortex-m0plus` for Cortex-M0+). The fact is the fitted core, not a marketing family name.
+- `fpu`: `none` when the fitted MCU has no hardware FPU, otherwise the canonical FPU name such as `fpv4-sp-d16` or `fpv5-d16`.
+- `float_abi`: the intended Arm EABI variant for this hardware/toolchain profile — `soft`, `softfp`, or `hard`. A no-FPU part can only use `soft`; with an FPU, ABI remains a project choice, so do not mark `hard`/`softfp` `confirmed` unless the project chose it or an authoritative project document states it. Keep the reasoning in `reason` when inferred.
+- `toolchain_family`: e.g. `arm-none-eabi` for a bare-metal ARM toolchain. This is a build-facing consequence of the documented core/ecosystem; mark it `inferred` when the datasheet does not literally name the toolchain.
+- `endianness`: `little` or `big`. For Arm Cortex-M this is normally inferred from the documented core architecture unless the databook states it directly.
+- `memory.flash` / `memory.ram`: non-empty arrays of internal memory regions; each region has `base_address` and `size_bytes` as integer-valued facts (`size_bytes > 0`, no hex strings or unit suffixes). Put each bank/contiguous region in its own entry; do not include external memories, option bytes, or peripheral address ranges. Cite the memory-map figure/table for addresses and size, or combine separate pages in the evidence list.
+
+Evidence/status rules:
+
+- `core`, memory addresses/sizes and other literal databook statements are normally `confirmed` with a page locator and short excerpt. Deriving the device's flash/RAM capacity from the ordering-code suffix is allowed only when the fitted part number is itself confirmed and the databook's ordering table is cited; explain it in `reason`.
+- `fpu: none` obtained only from absence of an FPU in a feature list is `inferred`, not `confirmed`. If the databook explicitly says there is no FPU, it may be `confirmed`; otherwise explain the core/capability reasoning in `reason`.
+- `float_abi`, `toolchain_family` and `endianness` derived from the core/FPU are build-facing inferences unless directly stated by an authoritative source; mark them `inferred` and explain.
+- Do not substitute examples, other family members' memory sizes, or generic Cortex-M data for the fitted part. If a value cannot be located in the supplied databook, leave `target.mcu` absent or raise an issue/question instead of filling plausible defaults.
+- Downstream tools may auto-fill build parameters only from `target.mcu` facts whose own status is `confirmed`; `inferred`/`needs_review`/`conflict` values are hints for user confirmation, not automatic facts. `target.mcu` describes chip capability only — it does not verify board pin mux, peripheral configuration, clock limits, or the project's linker/startup files.
+
 ## Required review questions
 
 When a missing or conflicting fact blocks a downstream decision, write `review-questions.json` as an array of objects. The full shape, with a matching description, is in `review-questions.example.json`:
