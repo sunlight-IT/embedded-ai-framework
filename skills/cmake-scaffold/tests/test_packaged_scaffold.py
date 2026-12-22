@@ -413,5 +413,93 @@ class PackagedScaffoldTests(unittest.TestCase):
         self.assertNotIn("-mfpu=", contents["cmake/arm-none-eabi.cmake"])
 
 
+    def test_flat_cubemx_ignores_vendored_cmake_with_ignore_option(self):
+        project = self.tmp / "flat-vendored"
+        (project / "Core" / "Src").mkdir(parents=True)
+        (project / "Core" / "Inc").mkdir(parents=True)
+        (project / "Usr").mkdir(parents=True)
+        (project / "Core" / "Inc" / "main.h").write_text("#define MAIN_H 1\n", encoding="utf-8")
+        (project / "Core" / "Src" / "main.c").write_text(
+            '#include "main.h"\nint main(void) { return 0; }\n', encoding="utf-8"
+        )
+        (project / "Usr" / "core.c").write_text("int usr_core(void) { return 0; }\n", encoding="utf-8")
+        (project / "startup.s").write_text(".syntax unified\n", encoding="utf-8")
+        (project / "linker.ld").write_text("ENTRY(Reset_Handler)\n", encoding="utf-8")
+        # vendored third-party trees ship their own CMake entry points
+        vendored_project = project / "Usr" / "component" / "lib" / "embedded-cli" / "CMakeLists.txt"
+        vendored_project.parent.mkdir(parents=True)
+        vendored_project.write_text("project(embedded_cli_lib)\n", encoding="utf-8")
+        vendored_example = (
+            project / "Usr" / "component" / "lib" / "embedded-cli" / "examples" / "CMakeLists.txt"
+        )
+        vendored_example.parent.mkdir(parents=True)
+        vendored_example.write_text("project(example)\n", encoding="utf-8")
+        dsp = project / "Drivers" / "CMSIS" / "DSP" / "Source" / "CMakeLists.txt"
+        dsp.parent.mkdir(parents=True)
+        dsp.write_text("project(CMSISDSP)\n", encoding="utf-8")
+        args = [
+            "--layout", "flat-cubemx",
+            "--confirm-modules",
+            "--target", "STM32H743",
+            "--source-root", "Core/Src",
+            "--source-root", "Usr",
+            "--include-dir", "Core/Inc",
+            "--include-dir", "Usr",
+            "--define", "STM32H743xx",
+            "--mcu", "STM32H743xx",
+            "--cpu", "cortex-m7",
+            "--fpu", "fpv5-d16",
+            "--float-abi", "hard",
+            "--toolchain-file", "cmake/arm-none-eabi.cmake",
+            "--startup", "startup.s",
+            "--linker-script", "linker.ld",
+        ]
+        blocked = self.run_backend("plan", "--root", project, "--json", *args)
+        self.assertEqual(blocked.returncode, 3, blocked.stderr)
+        blocked_plan = json.loads(blocked.stdout)
+        self.assertEqual(blocked_plan["status"], "needs_manual")
+        self.assertIn("--ignore-cmake", blocked_plan["message"])
+        self.assertEqual(blocked_plan["actions"], [])
+        self.assertFalse((project / "cmake-source.json").exists())
+
+        ignored = [
+            "--ignore-cmake", "Drivers/CMSIS/DSP",
+            "--ignore-cmake", "Usr/component/lib/embedded-cli",
+        ]
+        result = self.run_backend("plan", "--root", project, "--json", *args, *ignored)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["status"], "ready")
+        self.assertEqual(plan["mode"], "flat-cubemx")
+        self.assertEqual(
+            plan["ignoredCmake"],
+            [
+                "Drivers/CMSIS/DSP/Source/CMakeLists.txt",
+                "Usr/component/lib/embedded-cli/CMakeLists.txt",
+                "Usr/component/lib/embedded-cli/examples/CMakeLists.txt",
+            ],
+        )
+        self.assertEqual(
+            set(plan["allowedWrites"]),
+            {
+                "CMakeLists.txt",
+                "CMakePresets.json",
+                "cmake/arm-none-eabi.cmake",
+                "cmake-source.json",
+                "cmake/workbench_sources.cmake",
+            },
+        )
+        for path in (vendored_project, vendored_example, dsp):
+            self.assertTrue(path.is_file())
+
+        missing = self.run_backend(
+            "plan", "--root", project, "--json", *args, "--ignore-cmake", "no/such/dir"
+        )
+        self.assertEqual(missing.returncode, 3, missing.stderr)
+        missing_plan = json.loads(missing.stdout)
+        self.assertEqual(missing_plan["status"], "needs_input")
+        self.assertIn("ignore-cmake", " ".join(missing_plan["missingInputs"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,21 @@
 每次修改 `SKILL.md`、`references/`、`scripts/` 或 `assets/` 时，在顶部新增版本条目，
 并用 `scripts/check_skill_log.py --show` 更新 manifest。
 
+## v0.6.1 — 2026-12-22 — flat-cubemx 支持 --ignore-cmake 忽略 vendored 第三方 CMake 入口；盘点要求依赖闭包核对
+
+- Goal: 修复沙盒同步测试（work_task / KG200Z）暴露的两个 P0 问题：① flat-cubemx 的根外 CMake 门禁把 vendored 第三方库（CMSIS-DSP、embedded-cli 等）自带的 CMakeLists.txt/CMakePresets.json 当成阻塞，真实工程无法走 plan/apply；② cmake-builder 推荐模块清单前未做 #ifdef 感知的 include/宏闭包核对，连续三轮推荐了缺依赖/缺宏的模块。
+- Changed:
+  - `cmake_bootstrap.py`：`Options`/CLI 新增 `--ignore-cmake <工程相对目录或文件>`（可重复，仅 flat-cubemx 生效）；`_filter_ignored_cmake` 在根外 CMake 门禁前过滤 project/unrelated/presets，plan 增记 `ignoredCmake`（被忽略文件列表）；被忽略路径不存在 → `needs_input` 零写入；门禁错误消息提示该选项并列出阻塞文件；被忽略文件不被删除/修改。
+  - `SKILL.md`（v0.6.1）、`references/workflow.md` §4.1：记录 `--ignore-cmake` 用法与边界；新增「推荐/确认模块前必须做依赖闭包核对（#if/#ifdef 感知）」硬约束（include 头文件、条件编译宏、证据附文件:行号；缺依赖/缺宏组件列入待确认项）。
+  - `agents/cmake-builder.md`：职责与执行约束新增依赖闭包核对要求；未核对完的候选不得标 Recommended。
+  - `scripts/cmake_bootstrap.py` 与权威工作台 `tools/cmake_bootstrap.py` 逐字节同步（SHA-256 `300b4ed0d1163b62f345c9175d9ce188e94cfe78a6691fbb1b4b8f03b252b3b8`）。
+  - 测试：权威 `tests/test_cmake_bootstrap.py` 新增 `test_flat_cubemx_ignore_cmake_unblocks_vendored_cmake_lists`（未忽略被拒→needs_manual 含提示；忽略后 ready 且 ignoredCmake 列出 3 个文件、原文件仍在；未知路径 needs_input）；打包 `tests/test_packaged_scaffold.py` 新增 `test_flat_cubemx_ignores_vendored_cmake_with_ignore_option`。
+- Verified:
+  - 权威工作台 `pytest tests/test_cmake_bootstrap.py -q` → **35 passed**；打包 `python -B -X utf8 -m unittest discover -s skills/cmake-scaffold/tests` → **9 passed**（OK，exit 0）；`check_skill_log.py`：v0.6.1 / manifest `9e6686273723451e` OK。
+  - 真实 KG200Z 沙盒回放：不带 `--ignore-cmake` → rc 3、needs_manual（消息提示该选项并列出 4 个 unrelated 文件）；带 `--ignore-cmake Drivers/CMSIS/DSP --ignore-cmake Usr/component/lib/embedded-cli` → rc 0、status=ready、mode=flat-cubemx、`ignoredCmake`=19、actions=[]（与已生成文件一致）。
+- Open: `--ignore-cmake` 仅作用于 `plan --layout flat-cubemx`；`detect` 仍为通用检测（遇到 vendored CMake 仍可能 ambiguous）。第三方 CMake 文件不会被删除/修改；忽略范围由调用者按磁盘证据显式给出，不自动猜目录。
+- manifest: `9e6686273723451e`
+
 ## v0.6.0 — 2026-12-22 — 消费 hardware-description 的确认 MCU 能力并数据化 profile
 
 - Goal: 完成 hardware 数据链路的 P0 下游：让 `flat-cubemx` 能语义化读取 `hardware-intake` 的 `target.mcu` 能力事实，并把受支持 target profile 从 Python 硬编码表抽成独立数据文件。

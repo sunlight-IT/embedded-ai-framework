@@ -182,6 +182,7 @@ class Options:
     defines: list[str] = field(default_factory=list)
     modules_confirmed: bool = False
     hardware_description: str | None = None
+    ignore_cmake: list[str] = field(default_factory=list)
 
 
 def _clean_rel(value: str, *, allow_dot: bool = False) -> str:
@@ -245,6 +246,32 @@ def _find_cmake_files(root: Path) -> tuple[list[Path], list[Path], list[Path]]:
     unrelated = [p for p in all_cmake if _is_unrelated_cmake(root, p)]
     presets = [p for p in _walk_files(root) if p.name == "CMakePresets.json"]
     return project, unrelated, presets
+
+
+def _filter_ignored_cmake(
+    root: Path,
+    project_files: list[Path],
+    unrelated_files: list[Path],
+    presets: list[Path],
+    ignore_cmake: list[str],
+) -> tuple[list[Path], list[Path], list[Path], list[str]]:
+    """Drop CMake entry files below explicitly ignored paths (vendored third-party trees)."""
+    keys = [item.casefold().strip("/") for item in ignore_cmake if item.casefold().strip("/")]
+
+    def ignored(path: Path) -> bool:
+        rel = _rel(root, path).casefold()
+        return any(rel == key or rel.startswith(key + "/") for key in keys)
+
+    dropped = sorted(
+        {_rel(root, p) for p in (*project_files, *unrelated_files, *presets) if ignored(p)},
+        key=str.casefold,
+    )
+    return (
+        [p for p in project_files if not ignored(p)],
+        [p for p in unrelated_files if not ignored(p)],
+        [p for p in presets if not ignored(p)],
+        dropped,
+    )
 
 
 def _find_non_cmake_markers(root: Path) -> list[str]:
@@ -873,6 +900,7 @@ def options_from_plan(plan: dict[str, Any]) -> Options:
         defines=list(raw.get("defines", [])),
         modules_confirmed=bool(raw.get("modules_confirmed", False)),
         hardware_description=raw.get("hardware_description"),
+        ignore_cmake=list(raw.get("ignore_cmake", [])),
     )
 
 
@@ -1408,6 +1436,10 @@ def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
             {_clean_rel(raw) for raw in options.include_dirs},
             key=str.casefold,
         )
+        ignore_cmake = sorted(
+            {_clean_rel(raw) for raw in options.ignore_cmake},
+            key=str.casefold,
+        )
         startup = _clean_rel(options.startup or "")
         linker_script = _clean_rel(options.linker_script or "")
         toolchain_file = _clean_rel(options.toolchain_file or "")
@@ -1415,6 +1447,12 @@ def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
         plan["status"] = "needs_input"
         plan["message"] = str(exc)
         return _finalize_plan(root, plan)
+    for ignore_rel in ignore_cmake:
+        if not (root / ignore_rel).exists():
+            plan["status"] = "needs_input"
+            plan["missingInputs"].append(f"ignore-cmake:{ignore_rel}")
+            plan["message"] = f"ignore-cmake path does not exist: {ignore_rel}"
+            return _finalize_plan(root, plan)
     for root_rel in source_roots:
         path = root if root_rel == "." else root / root_rel
         if not path.is_dir():
@@ -1472,17 +1510,28 @@ def _plan_flat_cubemx(root: Path, options: Options) -> dict[str, Any]:
             plan["message"] = "non-CMake build markers coexist with flat adaptation: " + ", ".join(markers)
             return _finalize_plan(root, plan)
         project_files, unrelated_files, presets = _find_cmake_files(root)
+        if ignore_cmake:
+            project_files, unrelated_files, presets, ignored_cmake = _filter_ignored_cmake(
+                root, project_files, unrelated_files, presets, ignore_cmake
+            )
+            plan["ignoredCmake"] = ignored_cmake
         if unrelated_files:
-            raise ParseUnsupported("unrelated CMake files exist; refusing flat-cubemx adaptation")
+            raise ParseUnsupported(
+                "unrelated CMake files exist; refusing flat-cubemx adaptation "
+                "(pass --ignore-cmake <path> to ignore vendored third-party CMake files): "
+                + ", ".join(_rel(root, p) for p in unrelated_files)
+            )
         for path in project_files:
             if _rel(root, path) != "CMakeLists.txt":
                 raise ParseUnsupported(
-                    f"unexpected CMakeLists outside root build contract: {_rel(root, path)}"
+                    f"unexpected CMakeLists outside root build contract: {_rel(root, path)} "
+                    "(pass --ignore-cmake <path> to ignore vendored third-party CMake files)"
                 )
         for path in presets:
             if _rel(root, path) != "CMakePresets.json":
                 raise ParseUnsupported(
-                    f"unexpected CMakePresets outside root build contract: {_rel(root, path)}"
+                    f"unexpected CMakePresets outside root build contract: {_rel(root, path)} "
+                    "(pass --ignore-cmake <path> to ignore vendored third-party CMake files)"
                 )
         existing = _existing_config(root)
         if existing is not None:
@@ -2036,6 +2085,7 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--define", action="append", default=[], dest="defines")
             p.add_argument("--confirm-modules", action="store_true", dest="modules_confirmed")
             p.add_argument("--hardware-description", dest="hardware_description")
+            p.add_argument("--ignore-cmake", action="append", default=[], dest="ignore_cmake")
         if name == "apply":
             p.add_argument("--plan", required=True)
     return parser
@@ -2059,6 +2109,7 @@ def _options_from_args(args: argparse.Namespace) -> Options:
         defines=list(getattr(args, "defines", []) or []),
         modules_confirmed=bool(getattr(args, "modules_confirmed", False)),
         hardware_description=getattr(args, "hardware_description", None),
+        ignore_cmake=list(getattr(args, "ignore_cmake", []) or []),
     )
 
 

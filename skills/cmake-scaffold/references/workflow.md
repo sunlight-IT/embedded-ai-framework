@@ -79,6 +79,7 @@ python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json \
   --source-root <目录> [--source-root <目录> ...] \
   [--exclude <路径> ...] [--include-dir <目录> ...] \
   [--define <宏[=值]> ...] \
+  [--ignore-cmake <工程相对目录或文件> ...] \
   [--hardware-description <相对工程根的 hardware-description.json>] \
   --cpu <cpu> --fpu <fpu|none> --float-abi <soft|softfp|hard> [--libc newlib-nano] \
   --toolchain-file cmake/arm-none-eabi.cmake \
@@ -91,12 +92,12 @@ python <skill>/scripts/cmake_bootstrap.py plan --root <project> --json \
 
 规则与边界：
 
-1. 编入模块必须先向用户确认：先只读盘点当前工程可选的第三方库、模块、工具链变体与测试目录，逐项列出候选和依据，由用户明确决定参与固件的模块；不得按目录存在自动全编入，也不得用默认选择冒充用户确认。未确认时 `plan --layout flat-cubemx` 返回 `needs_input`、`missingInputs` 含 `modules-confirmation`、`actions=[]`、零写入。拿到确认后才传 `--confirm-modules`；该参数仅表示确认已发生，不替代调用者按已确认模块显式传入 `source-root`/排除项/宏/include。若用户暂未决定，记录待确认项并停止。
+1. 编入模块必须先向用户确认：先只读盘点当前工程可选的第三方库、模块、工具链变体与测试目录，逐项列出候选和依据，由用户明确决定参与固件的模块；不得按目录存在自动全编入，也不得用默认选择冒充用户确认。未确认时 `plan --layout flat-cubemx` 返回 `needs_input`、`missingInputs` 含 `modules-confirmation`、`actions=[]`、零写入。拿到确认后才传 `--confirm-modules`；该参数仅表示确认已发生，不替代调用者按已确认模块显式传入 `source-root`/排除项/宏/include。若用户暂未决定，记录待确认项并停止。**推荐/确认前必须做依赖闭包核对（`#if`/`#ifdef` 感知）**：逐个候选源核对 include 的头文件在工程内或已确认 include 目录中存在、条件编译所需的宏在已确认 `--define` 中；不能只看 `#include` 字面行（如 `stm32_assert.h` 常在 `#ifdef USE_FULL_ASSERT` 内、`LL_*` 类型被 `#if defined(USE_FULL_LL_DRIVER)` 包住）；结论附文件:行号证据，无法确认的标 needs-review，不写成推荐事实；缺依赖/缺宏的组件列入待确认项（补齐依赖或排除），不得以"推荐"名义塞进清单。
 2. 统一默认 libc 为 `newlib-nano`：省略 `--libc` 时计划自动采用并记录 `libc=newlib-nano`；显式其它值 → `out_of_scope`。工具链使用 `--specs=nano.specs --specs=nosys.specs`，不得使用 `-nostdlib`；`nosys` 只提供 newlib 弱系统调用桩，是否走 RTT `_write/_write_r` 由已确认源清单与宏决定。生成根 CMake 固定 `target_link_libraries(<target> PRIVATE m)`，以支持 `sqrt/pow` 等 libm 调用。
 3. 所有输入必须由项目方确认：`target/mcu/source-root/include-dir/define/startup/linker-script` 均不推断；至少一个 `source-root`。缺少或非法名称 → `needs_input`、零写入；CPU/FPU/float-ABI 不在上面的显式白名单内，或 libc 不是 `newlib-nano` → `out_of_scope`、零写入。`fpu` 对无 FPU 目标必须写 `none`（或 `softvfp` 兼容别名）；有 FPU 目标必须写白名单中的具体 FPU。`define` 只接受 `NAME` 或 `NAME=VALUE`（字母/数字/`_`/`.`/`+`/`-` 的安全值），拒绝 CMake 注入字符。唯一允许的自动补参来源是 `--hardware-description` 中状态为 `confirmed` 的 `target.mcu.core/fpu/float_abi`；模块、源根、宏、include、启动与链接脚本仍必须由调用者显式确认。
 4. 生成动作仅限根级 `CMakeLists.txt`、`CMakePresets.json`、`cmake/arm-none-eabi.cmake`、`cmake-source.json` 与 `cmake/workbench_sources.cmake`。根 CMake 使用目标自身的 `startup`，源和 include 由 `cmake_source.render_manifest` 生成；生成器不会修改任何现有 `.c/.h/.s/.S`、启动文件或链接脚本。
 5. 预设使用 `Unix Makefiles`、`binaryDir=${sourceDir}/build/${presetName}`、`Debug`/`Release`；根 CMake 与工具链输出 `build/<mode>/<target>.elf|.hex|.map` 并链接 `m`。无 FPU profile 不写 `-mfpu`；有 FPU profile 写对应的显式 `-mfpu` 与 `-mfloat-abi`。`DEBUG`、`CMB_USER_CFG`、`USE_FULL_LL_DRIVER` 等宏和 RTT syscall 源文件必须由调用者按确认范围给出/选入，不由脚本硬编码。
-6. `startup` 与 `linker-script` 必须存在于工程内、彼此不同并列入 `protectedPaths`。已有不同内容的 `CMakeLists.txt`、`CMakePresets.json`、工具链文件、或根外/意外 CMake 文件 → `needs_manual` 零覆盖；已有可识别 `cmake-source.json` 与选项冲突同样拒绝。
+6. `startup` 与 `linker-script` 必须存在于工程内、彼此不同并列入 `protectedPaths`。已有不同内容的 `CMakeLists.txt`、`CMakePresets.json`、工具链文件、或根外/意外 CMake 文件 → `needs_manual` 零覆盖；已有可识别 `cmake-source.json` 与选项冲突同样拒绝。工程内 vendored 第三方库自带的 `CMakeLists.txt`/`CMakePresets.json`（如 CMSIS-DSP、embedded-cli 的库/示例/测试）默认同样被门禁拦下；调用者确认它们只是第三方自带的构建入口、不参与本次固件时，用可重复的 `--ignore-cmake <工程相对目录或文件>` 显式忽略（忽略不删除/修改这些文件；被忽略文件列入 plan 的 `ignoredCmake`；未传时错误消息会提示该选项）。
 7. 调用者需按当前工程实际排除未选模块、测试、其它工具链变体、缺第三方头文件或可选目录的源文件；脚本不会按目录名猜模块，也不会删除或改写被排除的文件。缺失 `syscalls.c/sysmem.c` 或 RTT 文件不会被自动补齐。
 8. 已完成静态自检后，构建验证仍由 `toolchain` 使用 `embedded-tool` 执行。`buildReady:true` 与真实编译链接成功分开报告。
 9. 配置 flags 与宏必须按配置隔离：工具链以 cache 变量直接锁定最终的 `CMAKE_<LANG>_FLAGS_DEBUG|RELEASE`（C/C++：Debug `-Og -g3`、Release `-Os -g0 -DNDEBUG`；ASM：Debug `-g3`、Release `-g0`），不得只写 `*_FLAGS_*_INIT` 后让 CMake 默认 flags 追加在后（否则 Release 会变成 `-Os -g0 -O3 -DNDEBUG`，`-O3` 实际生效）。`--define DEBUG` 或 `DEBUG=<值>` 仅在 Debug 配置定义，Release 的 `C_DEFINES` 不含 `-DDEBUG`；其它 `--define` 仍对所有配置生效。验收须查看实际 `flags.make` 或 `compile_commands.json`，不得仅看计划文本或缓存期望。
